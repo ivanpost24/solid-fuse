@@ -12,7 +12,7 @@
 package com.github.ivanpost24.solidfuse.util;
 
 /**
- * <p>A {@code UniqueRandomGenerator} generates {@code long}` values for strings of any length which are unique to a
+ * <p>A {@code UniqueRandomGenerator} generates {@code long} values for strings of any length which are unique to a
  * very high probability.</p>
  *
  * <p>The underlying algorithm used is the CRC-64 checksum algorithm.</p>

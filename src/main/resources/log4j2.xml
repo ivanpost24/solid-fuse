@@ -20,25 +20,13 @@
       <AppenderRef ref="Console"/>
     </Logger>
 
-    <Logger name="com.github.ivanpost24.solidfuse.solid.SolidClient"
+    <Logger name="com.github.ivanpost24.solidfuse.client.SolidClient"
             level="DEBUG"
             includeLocation="true">
       <AppenderRef ref="Console"/>
     </Logger>
 
-    <Logger name="com.github.ivanpost24.solidfuse.fuse.FuseDirectory"
-            level="TRACE"
-            includeLocation="true">
-      <AppenderRef ref="Console"/>
-    </Logger>
-
-    <Logger name="com.github.ivanpost24.solidfuse.fuse.FuseEntity"
-            level="DEBUG"
-            includeLocation="true">
-      <AppenderRef ref="Console"/>
-    </Logger>
-
-    <Logger name="com.github.ivanpost24.solidfuse.fuse.FusePath"
+    <Logger name="com.github.ivanpost24.solidfuse.model.resource.SolidNonRDFSource"
             level="DEBUG"
             includeLocation="true">
       <AppenderRef ref="Console"/>

@@ -2,8 +2,6 @@ package com.github.ivanpost24.solidfuse.fuse;
 
 import com.github.ivanpost24.solidfuse.exceptions.InvalidPathException;
 import com.github.ivanpost24.solidfuse.exceptions.RelativePathException;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.net.URI;
 import java.util.*;
@@ -11,16 +9,17 @@ import java.util.*;
 /**
  * <p>A {@code FusePath} represents an absolute path to a FUSE entity.</p>
  *
- * <p>FUSE paths are largely identical to POSIX paths with a few exceptions. Paths cannot be relative, which means
- * they must start with a slash. Paths corresponding to containers/directories always end with a trailing slash. All
- * paths are normalized; any dot or dot-dot elements are resolved automatically.</p>
+ * <p>FUSE paths are identical to absolute POSIX paths. All paths are normalized; any dot or dot-dot elements are
+ * resolved automatically. The paths will never end in a trailing slash except for the root.</p>
  */
 public final class FusePath {
 
-    private static final Logger logger = LogManager.getLogger(FusePath.class);
+    /**
+     * The root path ({@code /}).
+     */
+    public static final FusePath ROOT = new FusePath();
 
     private final String[] components;
-    private final boolean isContainer;
 
     /**
      * Creates a new {@code FusePath} from a string.
@@ -29,7 +28,6 @@ public final class FusePath {
      * @throws RelativePathException The provided string is for a relative path.
      */
     public FusePath(String path) throws InvalidPathException, RelativePathException {
-        logger.trace("FusePath constructor (path={})", path);
         Objects.requireNonNull(path);
         if (!path.startsWith("/")) {
             throw new RelativePathException(path);
@@ -42,10 +40,8 @@ public final class FusePath {
             } else {
                 componentList = new ArrayList<>(Arrays.asList(path.substring(1, path.length() - 1).split("/")));
             }
-            this.isContainer = true;
         } else {
             componentList = new ArrayList<>(Arrays.asList(path.substring(1).split("/")));
-            this.isContainer = false;
         }
 
         String current;
@@ -64,7 +60,6 @@ public final class FusePath {
         }
 
         this.components = componentList.toArray(new String[0]);
-        logger.trace("exiting FusePath constructor, constructed {}", this);
     }
 
     /**
@@ -81,11 +76,11 @@ public final class FusePath {
     }
 
     /**
-     * Returns {@code true} if this path refers to a container (has a trailing slash).
-     * @return {@code true} if this path refers to a container, {@code false} otherwise
+     * Creates a new {@code FusePath} from an array of components.
+     * @param components components of the uri
      */
-    public boolean isContainer() {
-        return isContainer;
+    public FusePath(String... components) {
+        this.components = components;
     }
 
     /**
@@ -99,7 +94,7 @@ public final class FusePath {
     /**
      * <p>Gets the name component of the path.</p>
      *
-     * <p>If the path refers to a container/directory, the name will have a trailing slash.</p>
+     * <p>The name will never have a trailing slash.</p>
      *
      * <p>
      * Example:
@@ -107,7 +102,7 @@ public final class FusePath {
      * FusePath path = new FusePath("/path/to/file.txt");
      * assert path.getName().equals("file.txt");
      * path = new FusePath("/path/to/container/");
-     * assert path.getName().equals("container/");
+     * assert path.getName().equals("container");
      * }
      * </p>
      *
@@ -115,7 +110,7 @@ public final class FusePath {
      *
      */
     public String getName() {
-        return components[components.length - 1] + (isContainer ? "/" : "");
+        return components[components.length - 1];
     }
 
     /**
@@ -178,17 +173,16 @@ public final class FusePath {
         if (isRoot()) {
             return this;
         }
-        return new FusePath(true, Arrays.copyOf(components, components.length - 1));
+        return new FusePath(Arrays.copyOf(components, components.length - 1));
     }
 
     /**
      * <p>Returns a new {@code FusePath} object which is the same as this path except the name is replaced with the
      * provided name.</p>
      *
-     * <p>If the original path refers to a container, the new path will also refer to a container.</p>
-     *
      * <p>The name must not contain slashes. If the name is dot or dot-dot, the path will automatically be
      * normalized to remove it.</p>
+     *
      * @param name new name
      * @return same path but with the new name
      */
@@ -204,7 +198,7 @@ public final class FusePath {
         }
         String[] newComponents = Arrays.copyOf(components, components.length);
         newComponents[newComponents.length - 1] = name;
-        return new FusePath(isContainer, newComponents);
+        return new FusePath(newComponents);
     }
 
     /**
@@ -221,7 +215,7 @@ public final class FusePath {
         }
         String[] newComponents = Arrays.copyOf(components, components.length);
         newComponents[newComponents.length - 1] = stem + getSuffix();
-        return new FusePath(isContainer, newComponents);
+        return new FusePath(newComponents);
     }
     /**
      * <p>Returns a new {@code FusePath} object which is the same as this path except the suffix is replaced with the
@@ -237,42 +231,7 @@ public final class FusePath {
         }
         String[] newComponents = Arrays.copyOf(components, components.length);
         newComponents[newComponents.length - 1] = getStem() + suffix;
-        return new FusePath(isContainer, newComponents);
-    }
-
-    /**
-     * <p>Returns a {@code FusePath} object which is the same as this path except the path represents a container
-     * (i.e., the path has a trailing slash).</p>
-     *
-     * <p>If this path already refers to a container, {@code this} is returned instead of a new path object.</p>
-     *
-     * @return same path but it represents a container
-     */
-    public FusePath asContainer() {
-        if (isContainer) {
-            return this;
-        }
-        return  new FusePath(true, components);
-    }
-
-    /**
-     * <p>Returns a {@code FusePath} object which is the same as this path except the path represents non-container
-     * entity (i.e., the path does not have a trailing slash).</p>
-     *
-     * <p>If this path already refers to a non-container entity, {@code this} is returned instead of a new path
-     * object.</p>
-     *
-     * @return same path but it represents a non-container entity
-     * @throws InvalidPathException The path is the root, which cannot be converted into a non-container path.
-     */
-    public FusePath asNonContainer() throws InvalidPathException {
-        if (!isContainer) {
-            return this;
-        }
-        if (isRoot()) {
-            throw new InvalidPathException("Root container path / cannot be converted into a non-container path");
-        }
-        return new FusePath(false, components);
+        return new FusePath(newComponents);
     }
 
     /**
@@ -285,21 +244,15 @@ public final class FusePath {
      * @return new {@code FusePath} object with {@code subpath} appended.
      */
     public FusePath subpath(String subpath) throws InvalidPathException {
-        if (!isContainer) {
-            throw new IllegalStateException("Cannot create subpath of a non-container path");
-        }
         if (subpath.startsWith("/")) {
             throw new IllegalArgumentException("subpath cannot start with a slash");
         }
 
         List<String> newComponentList = new ArrayList<>(Arrays.asList(components));
-        boolean newIsContainer;
         if (subpath.endsWith("/")) {
             newComponentList.addAll(Arrays.asList(subpath.substring(0, subpath.length() - 1).split("/")));
-            newIsContainer = true;
         } else {
             newComponentList.addAll(Arrays.asList(subpath.split("/")));
-            newIsContainer = false;
         }
 
         String current;
@@ -317,7 +270,15 @@ public final class FusePath {
             }
         }
 
-        return new FusePath(newIsContainer, newComponentList.toArray(new String[0]));
+        return new FusePath(newComponentList.toArray(new String[0]));
+    }
+
+    /**
+     * <p>Iterate through parents of this path from the root inward, including the path itself.</p>
+     * @return an iterator through parents of the path from the root to the path itself
+     */
+    public Iterator<FusePath> searchParents() {
+        return new ParentSearchIter();
     }
 
     /**
@@ -333,25 +294,36 @@ public final class FusePath {
         if (isRoot()) {
             return "/";
         }
-        return "/" + String.join("/", components) + (isContainer ? "/" : "");
+        return "/" + String.join("/", components);
     }
 
     @Override
     public boolean equals(Object o) {
         if (!(o instanceof FusePath fusePath)) return false;
-        return isContainer == fusePath.isContainer && Objects.deepEquals(components, fusePath.components);
+        return Objects.deepEquals(components, fusePath.components);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(isContainer, Arrays.deepHashCode(components));
+        return Arrays.deepHashCode(components);
     }
 
-    private FusePath(boolean isContainer, String... components) {
-        logger.trace("FusePath constructor (isContainer={}, components={})",
-                isContainer, Arrays.toString(components));
-        this.components = components;
-        this.isContainer = isContainer;
+    private final class ParentSearchIter implements Iterator<FusePath> {
+
+        private int length = 0;
+
+        @Override
+        public boolean hasNext() {
+            return length <= components.length;
+        }
+
+        @Override
+        public FusePath next() {
+            FusePath result = new FusePath(Arrays.copyOf(components, length));
+            length++;
+            return result;
+        }
+
     }
 
 }

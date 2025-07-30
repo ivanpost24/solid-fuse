@@ -1,6 +1,6 @@
 package com.github.ivanpost24.solidfuse.exceptions;
 
-import com.github.ivanpost24.solidfuse.fuse.FuseEntity;
+import com.github.ivanpost24.solidfuse.fuse.FusePath;
 
 import java.net.URI;
 
@@ -8,17 +8,15 @@ import java.net.URI;
  * <p>The FUSE entity was not found on the server.</p>
  *
  * <p>This exception could be thrown due to either a 404 or 410 status code in an HTTP response.</p>
- *
- * @see FuseEntity
  */
 public class NoSuchEntityException extends SolidFuseNetworkException {
 
-    public NoSuchEntityException(FuseEntity resource) {
-        super("Resource " + resource.getFusePath() + " (located at " + resource.getSolidUri() + ") not found");
+    public NoSuchEntityException(FusePath path) {
+        super("Resource " + path + " not found");
     }
 
-    public NoSuchEntityException(FuseEntity resource, Throwable cause) {
-        super("Resource " + resource.getFusePath() + " (located at " + resource.getSolidUri() + ") not found", cause);
+    public NoSuchEntityException(FusePath path, Throwable cause) {
+        super("Resource " + path + " not found", cause);
     }
 
     public NoSuchEntityException(URI uri) {

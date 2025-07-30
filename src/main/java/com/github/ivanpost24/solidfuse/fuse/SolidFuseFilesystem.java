@@ -1,20 +1,28 @@
 package com.github.ivanpost24.solidfuse.fuse;
 
-import com.github.ivanpost24.solidfuse.solid.SolidClient;
 import com.github.ivanpost24.solidfuse.exceptions.*;
+import com.github.ivanpost24.solidfuse.model.SolidContext;
+import com.github.ivanpost24.solidfuse.model.SolidDescription;
+import com.github.ivanpost24.solidfuse.model.resource.SolidContainerResource;
+import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import com.github.ivanpost24.solidfuse.util.UniqueNumberGenerator;
+import jnr.constants.platform.Errno;
 import jnr.constants.platform.OpenFlags;
 import jnr.ffi.Pointer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import ru.serce.jnrfuse.ErrorCodes;
+import org.eclipse.jetty.util.component.LifeCycle;
 import ru.serce.jnrfuse.FuseFillDir;
 import ru.serce.jnrfuse.FuseStubFS;
 import ru.serce.jnrfuse.struct.FileStat;
+import ru.serce.jnrfuse.struct.FuseContext;
 import ru.serce.jnrfuse.struct.FuseFileInfo;
 
 import java.net.URI;
-import java.net.URISyntaxException;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
@@ -23,337 +31,250 @@ import java.util.function.Function;
 public final class SolidFuseFilesystem extends FuseStubFS {
 
     private static final UniqueNumberGenerator uniqueNumberGenerator = UniqueNumberGenerator.getInstance();
-    private static final Logger logger = LogManager.getLogger(SolidFuseFilesystem.class);
+    private static final Logger log = LogManager.getLogger(SolidFuseFilesystem.class);
 
-    private final SolidClient client;
-    
-    private final URI remoteMountPoint;
-
-    /**
-     * Creates a new {@code SolidFuseFilesystem} which presents the contents of the Solid container at the provided URI.
-     * @param remoteMountPoint string which is convertible to URI
-     * @param client a {@link SolidClient} object which the filesystem will use to communicate with the Solid server
-     * @throws RelativePathException The provided URI string is relative.
-     * @throws URISyntaxException The URI string has incorrect syntax.
-     */
-    public SolidFuseFilesystem(String remoteMountPoint, SolidClient client) throws RelativePathException, URISyntaxException {
-        this(new URI(remoteMountPoint), client);
-    }
+    private final SolidContext context;
+    private final SolidFuseResourceRegistry registry;
+    private final ExecutorService executor = Executors.newCachedThreadPool();
 
     /**
      * Creates a new {@code SolidFuseFilesystem} which presents the contents of the Solid container at the provided URI.
-     * @param remoteMountPoint URI location of the Solid container
-     * @param client a {@link SolidClient} object which the filesystem will use to communicate with the Solid server
-     * @throws RelativePathException The provided URI is relative.
      */
-    public SolidFuseFilesystem(URI remoteMountPoint, SolidClient client) throws RelativePathException {
-        if (!remoteMountPoint.isAbsolute()) {
-            throw new RelativePathException(remoteMountPoint);
-        }
-        this.remoteMountPoint = remoteMountPoint;
-        this.client = client;
+    public SolidFuseFilesystem(URI root) {
+        this.context = new SolidContext(executor);
+        this.registry = new SolidFuseResourceRegistry(root, this.context);
+
+        executor.submit(() -> LifeCycle.start(this.context));
     }
 
     /**
-     * Gets the URI location of the Solid container being presented.
-     *
-     * @return {@link URI} location of the Solid container being presented
+     * Retrieves the Solid context associated with this filesystem.
+     * @return a {@link com.github.ivanpost24.solidfuse.model.SolidContext}
      */
-    public URI getRemoteMountPoint() {
-        return remoteMountPoint;
-    }
-
-    /**
-     * Gets the {@link SolidClient} object which this filesystem uses to communicate with the Solid server.
-     * @return a {@link SolidClient} object
-     */
-    public SolidClient getClient() {
-        return client;
+    public SolidContext getSolidContext() {
+        return context;
     }
 
     // MARK: Generic operations
 
     @Override
     public int getattr(String path, FileStat stat) {
-        logger.trace("getattr {}", path);
-        try {
-            return withGenericEntity(path, entity -> {
-                try {
-                    entity.writeStat(stat);
-                } catch (PermissionDeniedException e) {
-                    logger.warn("EACCES: Permission denied to get information about {}", entity.getFusePath());
-                    return -ErrorCodes.EACCES();
-                } catch (NoSuchEntityException e) {
-                    logger.warn("ENOENT: {} not found", entity.getFusePath());
-                    return -ErrorCodes.ENOENT();
-                } catch (SolidFuseException e) {
-                    logger.error("EIO: Something bad happened", e);
-                    return -ErrorCodes.EIO();
-                }
-                return 0;
-            });
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting getattr {}", path);
-        }
+        log.trace("getattr {}", path);
+        return withPath(path, fusePath -> {
+           try {
+               final SolidResource resource = registry.get(fusePath);
+               final SolidDescription description = context.getMetadataStore().getDescription(resource);
+
+               description.getSize().ifPresent(size -> {
+                   log.debug("{}: st_size = {}", fusePath, size);
+                   stat.st_size.set(size);
+                   stat.st_blksize.set(4096);
+                   stat.st_blocks.set(Math.ceil((double) size / 4096));
+               });
+
+               Optional<Instant> lastModified = description.getLastModifiedTime();
+               lastModified.ifPresent(mtim -> {
+                   log.debug("{}: st_mtim = {}", fusePath, mtim);
+                   stat.st_mtim.tv_sec.set(mtim.getEpochSecond());
+                   stat.st_mtim.tv_nsec.set(mtim.getNano());
+               });
+               description.getLastAccessTime().or(() -> lastModified).ifPresent(atim -> {
+                   log.debug("{}: st_atim = {}", fusePath, atim);
+                   stat.st_atim.tv_sec.set(atim.getEpochSecond());
+                   stat.st_atim.tv_nsec.set(atim.getNano());
+               });
+               description.getCreationTime().or(() -> lastModified).ifPresent(ctim -> {
+                   log.debug("{}: st_ctim = st_birthtime = {}", fusePath, ctim);
+                   stat.st_ctim.tv_sec.set(ctim.getEpochSecond());
+                   stat.st_ctim.tv_nsec.set(ctim.getNano());
+
+                   stat.st_birthtime.tv_sec.set(ctim.getEpochSecond());
+                   stat.st_birthtime.tv_nsec.set(ctim.getNano());
+               });
+
+               if (resource instanceof SolidContainerResource) {
+                   stat.st_mode.set(FileStat.S_IFDIR | FileStat.S_IRUSR | FileStat.S_IXUSR);
+               } else {
+                   stat.st_mode.set(FileStat.S_IFREG | FileStat.S_IRUSR);
+               }
+
+               FuseContext fuseContext = getContext();
+               stat.st_uid.set(fuseContext.uid.longValue());
+               stat.st_gid.set(fuseContext.gid.longValue());
+
+               stat.st_ino.set(fusePath.hashCode());
+
+               log.debug("Finished writing stat for {}", fusePath);
+
+               return 0;
+           } catch (PermissionDeniedException e) {
+               return error(Errno.EACCES, e);
+           } catch (NoSuchEntityException e) {
+               return error(Errno.ENOENT, e);
+           } catch (SolidFuseException e) {
+               return error(Errno.EIO, e);
+           }
+        });
     }
 
     // MARK: File operations
 
     @Override
     public int open(String path, FuseFileInfo fi) {
-        logger.trace("open {}", path);
-        try {
-            if ((fi.flags.intValue() & OpenFlags.O_DIRECTORY.intValue()) != 0) {
-                return opendir(path, fi);
-            }
-            if ((fi.flags.intValue() & OpenFlags.O_WRONLY.intValue()) != 0
-                    || (fi.flags.intValue() & OpenFlags.O_RDWR.intValue()) != 0) {
-                logger.warn("EACCES: Write access is disabled for this volume");
-                return -ErrorCodes.EACCES();
-            }
-            return withFile(path, file -> {
-                try {
-                    file.checkRetrievable();
-                    return 0;
-                } catch (NoSuchEntityException e) {
-                    logger.warn("ENOENT: {} not found", file.getFusePath());
-                    return -ErrorCodes.ENOENT();
-                } catch (PermissionDeniedException e) {
-                    logger.warn("EACCES: Permission denied to open {}", file.getFusePath());
-                    return -ErrorCodes.EACCES();
-                } catch (SolidFuseException e) {
-                    logger.error("EIO: Something bad happened", e);
-                    return -ErrorCodes.EIO();
-                }
-            });
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting open {}", path);
+        log.trace("open {}", path);
+        if ((fi.flags.intValue() & OpenFlags.O_DIRECTORY.intValue()) != 0) {
+            return opendir(path, fi);
         }
+        if ((fi.flags.intValue() & OpenFlags.O_WRONLY.intValue()) != 0
+                || (fi.flags.intValue() & OpenFlags.O_RDWR.intValue()) != 0) {
+            return error(Errno.EROFS, "This file system is read-only");
+        }
+
+        return withPath(path, fusePath -> {
+            try {
+                final SolidResource resource = registry.get(fusePath);
+
+                log.debug("open {}: type of resource is {}", path, resource.getClass().getTypeName());
+                if (resource instanceof SolidContainerResource) {
+                    return error(Errno.EISDIR, fusePath + " is a directory");
+                }
+
+                return 0;
+            } catch (PermissionDeniedException e) {
+                return error(Errno.EACCES, e);
+            } catch (NoSuchEntityException e) {
+                return error(Errno.ENOENT, e);
+            } catch (SolidFuseException e) {
+                return error(Errno.EIO, e);
+            }
+        });
     }
 
     @Override
     public int read(String path, Pointer buf, long size, long offset, FuseFileInfo fi) {
-        logger.trace("read {}", path);
-        try {
-            return withFile(path, file -> {
-                try {
-                    return file.read(buf, size, offset);
-                } catch (NoSuchEntityException e) {
-                    logger.warn("ESTALE: {} no longer available", file.getFusePath());
-                    return -ErrorCodes.ESTALE();
-                } catch (PermissionDeniedException e) {
-                    logger.warn("ESTALE: Permission revoked to read {}", file.getFusePath());
-                    return -ErrorCodes.ESTALE();
-                } catch (SolidFuseException e) {
-                    logger.error("EIO: Something bad happened", e);
-                    return -ErrorCodes.EIO();
+        log.trace("read {}", path);
+        return withPath(path, fusePath -> {
+            try {
+                final SolidResource resource = registry.get(fusePath);
+                log.debug("read {}: type of resource is {}", path, resource.getClass().getTypeName());
+                if (resource instanceof SolidContainerResource) {
+                    return error(Errno.EISDIR, "read not allowed on directories; use readdir instead");
                 }
-            });
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting read {}", path);
-        }
-    }
 
-    @Override
-    public int release(String path, FuseFileInfo fi) {
-        logger.trace("release {}", path);
-        try {
-            return super.release(path, fi);
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting release {}", path);
-        }
+                return resource.read(buf, offset, size);
+            } catch (NoSuchEntityException e) {
+                return error(Errno.ESTALE, String.format("%s no longer available (%s)", fusePath, e.getMessage()), e);
+            } catch (PermissionDeniedException e) {
+                return error(Errno.ESTALE, String.format("Permission revoked to read %s (%s)", fusePath, e.getMessage()), e);
+            } catch (SolidFuseException e) {
+                return error(Errno.EIO, e);
+            }
+        });
     }
 
     // MARK: Directory operations
 
     @Override
     public int opendir(String path, FuseFileInfo fi) {
-        logger.trace("opendir {}", path);
-        try {
-            if ((fi.flags.intValue() & OpenFlags.O_WRONLY.intValue()) != 0
-                    || (fi.flags.intValue() & OpenFlags.O_RDWR.intValue()) != 0) {
-                logger.warn("EACCES: Write access is disabled for this volume");
-                return -ErrorCodes.EACCES();
-            }
-            return withDirectory(path, directory -> {
-                try {
-                    directory.checkRetrievable();
-                    return 0;
-                } catch (NoSuchEntityException e) {
-                    logger.warn("ENOENT: {} not found", directory.getFusePath());
-                    return -ErrorCodes.ENOENT();
-                } catch (PermissionDeniedException e) {
-                    logger.warn("EACCES: Permission denied to open {}", directory.getFusePath());
-                    return -ErrorCodes.EACCES();
-                } catch (SolidFuseException e) {
-                    logger.error("EIO: Something bad happened", e);
-                    return -ErrorCodes.EIO();
-                }
-            });
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting opendir {}", path);
+        log.trace("opendir {}", path);
+        if ((fi.flags.intValue() & OpenFlags.O_WRONLY.intValue()) != 0
+                || (fi.flags.intValue() & OpenFlags.O_RDWR.intValue()) != 0) {
+            return error(Errno.EROFS, "This file system is read-only");
         }
+        return withPath(path, fusePath -> {
+            try {
+                final SolidResource resource = registry.get(fusePath);
+
+                if (!(resource instanceof SolidContainerResource)) {
+                    return error(Errno.ENOTDIR, fusePath + " is not a directory");
+                }
+
+                return 0;
+            } catch (PermissionDeniedException e) {
+                return error(Errno.EACCES, e);
+            } catch (NoSuchEntityException e) {
+                return error(Errno.ENOENT, e);
+            } catch (SolidFuseException e) {
+                return error(Errno.EIO, e);
+            }
+        });
     }
 
     @Override
     public int readdir(String path, Pointer buf, FuseFillDir filter, long offset, FuseFileInfo fi) {
-        logger.trace("readdir {}", path);
-        try {
-            return withDirectory(path, directory -> {
-                logger.trace("lambda expression of readdir (directory={})", directory.getFusePath());
-                try {
-                    int result = filter.apply(buf, ".", null, 1L);
-                    logger.debug("Added . to directory {}", directory.getFusePath());
+        log.trace("readdir {}", path);
+        return withPath(path, fusePath -> {
+            try {
+                final SolidResource resource = registry.get(fusePath);
+                if (!(resource instanceof SolidContainerResource container)) {
+                    return error(Errno.ENOTDIR, fusePath + " is not a directory");
+                }
+
+                int result = filter.apply(buf, ".", null, 1L);
+                log.debug(". is in directory {}", fusePath);
+                if (result != 0) {
+                    return 0;
+                }
+                String previousName = "..";
+                String name;
+                for (URI current : container.getContentUris()) {
+                    name = registry.uriToPath(current).getName();
+                    result = filter.apply(
+                            buf,
+                            previousName,
+                            null,
+                            uniqueNumberGenerator.getUniqueLong(name) << 1
+                    );
+                    log.debug("{} is in directory {}", previousName, fusePath);
                     if (result != 0) {
                         return 0;
                     }
-                    String previousName = "..";
-
-                    for (FuseGenericEntity current : directory.read()) {
-                        result = filter.apply(buf, previousName, null, uniqueNumberGenerator.getUniqueLong(current.getFusePath().getName()) << 1);
-                        logger.debug("Added {} to directory {}", previousName, directory.getFusePath());
-                        if (result != 0) {
-                            return 0;
-                        }
-                        previousName = current.getFusePath().getName();
-                    }
-
-                    filter.apply(buf, previousName, null, 0L);
-                    return 0;
-                } catch (NoSuchEntityException e) {
-                    logger.warn("ESTALE: {} no longer available", directory.getFusePath(), e);
-                    return -ErrorCodes.ESTALE();
-                } catch (PermissionDeniedException e) {
-                    logger.warn("ESTALE: Permission revoked to read {}", directory.getFusePath(), e);
-                    return -ErrorCodes.ESTALE();
-                } catch (SolidFuseException e) {
-                    logger.error("EIO: Something bad happened", e);
-                    return -ErrorCodes.EIO();
+                    previousName = name;
                 }
-            });
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting readdir {}", path);
-        }
-    }
 
-    @Override
-    public int releasedir(String path, FuseFileInfo fi) {
-        logger.trace("releasedir {}", path);
-        try {
-            return super.releasedir(path, fi);
-        } catch (RuntimeException e) {
-            logger.error("EIO: Uncaught exception", e);
-            return -ErrorCodes.EIO();
-        } finally {
-            logger.trace("exiting releasedir {}", path);
-        }
-    }
-
-    private int withGenericEntity(String path, Function<FuseGenericEntity, Integer> procedure) {
-        if (path == null) {
-            logger.warn("EFAULT: path is null");
-            return -ErrorCodes.EFAULT();
-        }
-
-        FuseGenericEntity entity;
-        try {
-            entity = new FuseGenericEntity(this, path);
-        } catch (RelativePathException e) {
-            logger.warn("EACCES: {} is relative", path);
-            return -ErrorCodes.EACCES();
-        } catch (InvalidPathException e) {
-            logger.warn("EACCES: {} is invalid", path, e);
-            return -ErrorCodes.EINVAL();
-        }
-
-        int result = procedure.apply(entity);
-        if (result != 0 && !entity.getFusePath().isContainer()) {
-            entity = new FuseGenericEntity(this, entity.getFusePath().asContainer());
-            result = procedure.apply(entity);
-        }
-        return result;
-    }
-
-    private int withFile(String path, Function<FuseFile, Integer> procedure) {
-        if (path == null) {
-            logger.warn("EFAULT: path is null");
-            return -ErrorCodes.EFAULT();
-        }
-
-        FusePath fusePath = null;
-        FuseFile entity;
-        try {
-            fusePath = new FusePath(path);
-            entity = new FuseFile(this, fusePath);
-        } catch (InvalidPathException e) {
-            logger.warn("EINVAL: {} is an invalid path", path);
-            return -ErrorCodes.EINVAL();
-        } catch (RelativePathException e) {
-            logger.warn("EACCES: {} is relative", path);
-            return -ErrorCodes.EACCES();
-        } catch (IsAContainerException e) {
-            try {
-                entity = new FuseFile(this, fusePath.asNonContainer());
-            } catch (InvalidPathException eInner) {
-                logger.warn("EACCES: {} is an invalid path", path, eInner);
-                return -ErrorCodes.EISDIR();
-            } catch (IsAContainerException eInner) {
-                eInner.addSuppressed(e);
-                throw new RuntimeException(eInner);
+                filter.apply(buf, previousName, null, 0L);
+                log.debug("{} is in directory {}", previousName, fusePath);
+            } catch (NoSuchEntityException e) {
+                return error(Errno.ESTALE, String.format("%s no longer available (%s)", fusePath, e.getMessage()), e);
+            } catch (PermissionDeniedException e) {
+                return error(Errno.ESTALE, String.format("Permission revoked to read %s (%s)", fusePath, e.getMessage()), e);
+            } catch (SolidFuseException e) {
+                return error(Errno.EIO, e);
             }
-        }
-
-        return procedure.apply(entity);
+            return 0;
+        });
     }
 
-    private int withDirectory(String path, Function<FuseDirectory, Integer> procedure) {
-        if (path == null) {
-            logger.warn("EFAULT: path is null");
-            return -ErrorCodes.EFAULT();
-        }
+    // MARK: Helper methods
 
-        FusePath fusePath = null;
-        FuseDirectory entity;
+    private int withPath(String path, Function<FusePath, Integer> function) {
         try {
-            fusePath = new FusePath(path);
-            logger.debug("Successfully got directory path");
-            entity = new FuseDirectory(this, fusePath);
-            logger.debug("Successfully initialized entity " + entity.getFusePath());
-        } catch (InvalidPathException e) {
-            logger.warn("EINVAL: {} is an invalid path", path);
-            return -ErrorCodes.EINVAL();
-        } catch (RelativePathException e) {
-            logger.warn("EACCES: {} is relative", path);
-            return -ErrorCodes.EACCES();
-        } catch (NotAContainerException e) {
+            final FusePath fusePath;
             try {
-                entity = new FuseDirectory(this, fusePath.asContainer());
-                logger.debug("Successfully initialized entity " + entity.getFusePath());
-            } catch (NotAContainerException eInner) {
-                logger.fatal("Revised path was not a container");
-                eInner.addSuppressed(e);
-                throw new RuntimeException(eInner);
+                fusePath = new FusePath(path);
+            } catch (RelativePathException e) {
+                return error(Errno.EACCES, String.format("%s is relative", path), e);
+            } catch (InvalidPathException e) {
+                return error(Errno.EINVAL, String.format("%s is not a valid path", path), e);
             }
+            return function.apply(fusePath);
+        } catch (Throwable e) {
+            return error(Errno.EIO, "An uncaught exception occurred", e);
         }
-        return procedure.apply(entity);
+    }
+
+    private int error(Errno errno, String msg) {
+        log.error("{}: {}", errno.name(), msg);
+        return -errno.value();
+    }
+
+    private int error(Errno errno, Throwable exc) {
+        return error(errno, exc.getMessage(), exc);
+    }
+
+    private int error(Errno errno, String msg, Throwable exc) {
+        log.error("{}: {}", errno.name(), msg, exc);
+        return -errno.value();
     }
 
 }

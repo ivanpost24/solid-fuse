@@ -1,8 +1,9 @@
 package com.github.ivanpost24.solidfuse.web;
 
-import com.inrupt.rdf.wrapping.commons.RDFFactory;
-import org.apache.commons.rdf.api.IRI;
-import org.apache.commons.rdf.api.RDF;
+import org.apache.jena.graph.Node;
+import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.iri.IRI;
+import org.apache.jena.iri.IRIFactory;
 
 import java.net.URI;
 
@@ -51,7 +52,15 @@ public final class Namespace {
      */
     public static final Namespace stat = new Namespace("http://www.w3.org/ns/posix/stat#");
 
-    private static final RDF rdfEngine = RDFFactory.getInstance();
+    /**
+     * The <a href=https://www.w3.org/ns/activitystreams#>Activity Streams</a> namespace.
+     */
+    public static final Namespace as = new Namespace("http://www.w3.org/ns/activitystream#");
+
+    /**
+     * The <a href=https://www.w3.org/ns/solid/oidc#>Solid-OIDC</a> namespace.
+     */
+    public static final Namespace oidc = new Namespace("https://www.w3.org/ns/solid/oidc#");
 
     private final String namespace;
 
@@ -69,7 +78,16 @@ public final class Namespace {
      * @return an {@link IRI} of the provided term in this namespace
      */
     public IRI getIri(String entity) {
-        return rdfEngine.createIRI(namespace + entity);
+        return IRIFactory.iriImplementation().create(namespace + entity);
+    }
+
+    /**
+     * Gets a Jena {@link Node} of the provided term in this namespace.
+     * @param entity name of the term
+     * @return a {@link Node} of the provided term in this namespace
+     */
+    public Node getNode(String entity) {
+        return NodeFactory.createURI(namespace + entity);
     }
 
     /**
