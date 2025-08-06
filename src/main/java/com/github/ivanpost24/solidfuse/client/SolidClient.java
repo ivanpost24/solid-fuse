@@ -14,6 +14,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.client.*;
 import org.eclipse.jetty.http.HttpFields;
+import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.util.annotation.ManagedObject;
@@ -22,7 +23,11 @@ import org.eclipse.jetty.util.component.ContainerLifeCycle;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * <p>A client for interacting with Solid resources on the Internet.</p>
@@ -37,14 +42,53 @@ import java.util.concurrent.*;
 public class SolidClient extends ContainerLifeCycle {
 
     private static final Logger log = LogManager.getLogger(SolidClient.class);
+    private static final Pattern BYTE_RANGE_PATTERN = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
 
-    /**
-     * A record which contains a Solid server's response to a client request.
-     * @param data data returned by the Solid server
-     * @param headers HTTP response headers
-     * @param <RT> type of the data being received
-     */
-    public record Response<RT>(RT data, HttpFields headers) {}
+    public static final class Response<RT> {
+
+        private final RT data;
+        private final HttpFields headers;
+        private final Range range;
+
+        public Response(RT data, HttpFields headers) {
+            this(data, headers, null);
+        }
+
+        public Response(RT data, HttpFields headers, Range range) {
+            this.data = data;
+            this.headers = headers;
+            this.range = range;
+        }
+
+        public RT data() {
+            return data;
+        }
+
+        public HttpFields headers() {
+            return headers;
+        }
+
+        public Optional<Range> range() {
+            return Optional.ofNullable(range);
+        }
+
+        public boolean isPartial() {
+            return range != null;
+        }
+
+    }
+
+    public record Range(long start, long end, OptionalLong fullLength) {
+
+        public static Range full(long length) {
+            return new Range(0, length - 1, OptionalLong.of(length));
+        }
+
+        public long length() {
+            return end - start + 1;
+        }
+
+    }
 
     private final HttpClient httpClient;
 
@@ -143,16 +187,25 @@ public class SolidClient extends ContainerLifeCycle {
     public SolidClient.Response<Model> get(SolidRDFSource resource) throws SolidFuseException {
         InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
-            log.debug("GET {}", resource.getIdentifier());
-            httpClient.newRequest(resource.getIdentifier())
+            Request request = httpClient.newRequest(resource.getIdentifier())
                     .method(HttpMethod.GET)
-                    .accept("text/turtle")
-                    .send(listener);
+                    .accept("text/turtle");
+            log.debug("{}\n{}", request, request.getHeaders().asString());
+            request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
 
-            log.debug("GET {} -> {}", resource.getIdentifier(), response);
-            switch (response.getStatus()) {
-                case HttpStatus.OK_200 -> {}
+            log.debug("{} -> {}", request, response);
+            return switch (response.getStatus()) {
+                case HttpStatus.OK_200 -> {
+                    Model model = ModelFactory.createDefaultModel();
+                    try (InputStream in = listener.getInputStream()) {
+                        RDFDataMgr.read(model, in, resource.getIdentifier().toString(), Lang.TURTLE);
+                    } catch (RiotException e) {
+                        throw new InvalidResourceException("RDF source at " +  resource.getIdentifier() + " is invalid", e);
+                    }
+                    log.debug("GET {} -> {}", resource.getIdentifier(), model);
+                    yield new Response<>(model, response.getHeaders());
+                }
                 case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
                         throw new NoSuchEntityException(resource.getIdentifier(),
                                 new HttpException(response.getStatus(), response.getReason()));
@@ -160,16 +213,7 @@ public class SolidClient extends ContainerLifeCycle {
                         throw new PermissionDeniedException(resource.getIdentifier(),
                                 new HttpException(response.getStatus(), response.getReason()));
                 default -> throw new HttpException(response.getStatus(), response.getReason());
-            }
-
-            Model model = ModelFactory.createDefaultModel();
-            try (InputStream in = listener.getInputStream()) {
-                RDFDataMgr.read(model, in, resource.getIdentifier().toString(), Lang.TURTLE);
-            } catch (RiotException e) {
-                throw new InvalidResourceException("RDF source at " +  resource.getIdentifier() + " is invalid", e);
-            }
-            log.debug("GET {} -> {}", resource.getIdentifier(), model);
-            return new Response<>(model, response.getHeaders());
+            };
         } catch (IOException | InterruptedException | TimeoutException | ExecutionException e) {
             throw new SolidFuseNetworkException(e);
         }
@@ -185,15 +229,15 @@ public class SolidClient extends ContainerLifeCycle {
     public SolidClient.Response<InputStream> get(SolidNonRDFSource resource) throws SolidFuseException {
         InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
-            log.debug("GET {}", resource.getIdentifier());
-            httpClient.newRequest(resource.getIdentifier())
-                    .method(HttpMethod.GET)
-                    .send(listener);
+            Request request = httpClient.newRequest(resource.getIdentifier())
+                    .method(HttpMethod.GET);
+            log.debug("{}\n{}", request, request.getHeaders().asString());
+            request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
 
-            log.debug("GET {} -> {} {}", resource.getIdentifier(), response.getStatus(), response.getReason());
-            switch (response.getStatus()) {
-                case HttpStatus.OK_200 -> {}
+            log.debug("{} -> {} {}", request, response.getStatus(), response.getReason());
+            return switch (response.getStatus()) {
+                case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
                 case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
                         throw new NoSuchEntityException(resource.getIdentifier(),
                                 new HttpException(response.getStatus(), response.getReason()));
@@ -201,12 +245,62 @@ public class SolidClient extends ContainerLifeCycle {
                         throw new PermissionDeniedException(resource.getIdentifier(),
                                 new HttpException(response.getStatus(), response.getReason()));
                 default -> throw new HttpException(response.getStatus(), response.getReason());
-            }
-
-            return new Response<>(listener.getInputStream(), response.getHeaders());
+            };
         } catch (IOException | InterruptedException | TimeoutException | ExecutionException e) {
             throw new SolidFuseNetworkException(e);
         }
+    }
+
+    /**
+     * Retrieves the given non-RDF source from the Solid server.
+     * @param resource target non-RDF source for the request
+     * @return a successful response
+     * @throws SolidFuseException the Solid server returned an error status code (4xx-5xx), or an error occurred while
+     *                            awaiting a response or processing the server's response
+     */
+    public SolidClient.Response<InputStream> get(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException {
+        InputStreamResponseListener listener = new InputStreamResponseListener();
+        try {
+            Request request = httpClient.newRequest(resource.getIdentifier())
+                    .method(HttpMethod.GET)
+                    .headers(headers ->
+                            headers.put(HttpHeader.RANGE, String.format("bytes=%d-%d", offset, offset + length - 1)));
+            log.debug("{}\n{}", request, request.getHeaders().asString());
+            request.send(listener);
+            org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
+            log.debug("{} -> {} {}", request, response.getStatus(), response.getReason());
+            return switch (response.getStatus()) {
+                case HttpStatus.PARTIAL_CONTENT_206 ->
+                        new Response<>(listener.getInputStream(), response.getHeaders(),
+                                parseContentRange(response.getHeaders().get(HttpHeader.CONTENT_RANGE)));
+                case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
+                case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
+                        throw new NoSuchEntityException(resource.getIdentifier(),
+                                new HttpException(response.getStatus(), response.getReason()));
+                case HttpStatus.UNAUTHORIZED_401, HttpStatus.FORBIDDEN_403 ->
+                        throw new PermissionDeniedException(resource.getIdentifier(),
+                                new HttpException(response.getStatus(), response.getReason()));
+                default -> throw new HttpException(response.getStatus(), response.getReason());
+            };
+        } catch (IOException | InterruptedException | TimeoutException | ExecutionException e) {
+            throw new SolidFuseNetworkException(e);
+        }
+    }
+
+    private static Range parseContentRange(String contentRange) throws ParseException {
+        Matcher matcher = BYTE_RANGE_PATTERN.matcher(contentRange);
+        if (!matcher.find()) {
+            throw new ParseException("Invalid Content-Range header in response: " + contentRange);
+        }
+
+        long start = Long.parseUnsignedLong(matcher.group(1));
+        long end = Long.parseUnsignedLong(matcher.group(2));
+        String fullLengthString = matcher.group(3);
+        if ("*".contains(fullLengthString)) {
+            return new Range(start, end, OptionalLong.empty());
+        }
+        long fullLength = Long.parseUnsignedLong(matcher.group(3));
+        return new Range(start, end, OptionalLong.of(fullLength));
     }
 
 }

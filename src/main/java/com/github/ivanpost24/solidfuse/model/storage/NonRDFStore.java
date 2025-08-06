@@ -17,12 +17,21 @@ import java.util.Optional;
  */
 public interface NonRDFStore {
 
+    sealed interface FetchResponse permits FullFetchResponse, PartialFetchResponse {
+
+        InputStream data();
+        SolidHttpMetadata metadata();
+
+    }
+
     /**
      * Record for results of {@link #fetch(SolidNonRDFSource)}.
      * @param data an {@link InputStream} from which data on this resource can be read
      * @param metadata metadata extracted from HTTP response headers
      */
-    record FetchResponse(InputStream data, SolidHttpMetadata metadata) {}
+    record FullFetchResponse(InputStream data, SolidHttpMetadata metadata) implements FetchResponse {}
+
+    record PartialFetchResponse(InputStream data, SolidHttpMetadata metadata, long offset, long length) implements FetchResponse {}
 
     /**
      * Returns {@code true} if this store contains the given non-RDF source.
@@ -52,7 +61,9 @@ public interface NonRDFStore {
      * @return a {@link RDFStore.FetchResponse} containing the resource's data
      * @throws SolidFuseException something bad happened when retrieving the resource
      */
-    Optional<FetchResponse> fetch(SolidNonRDFSource resource) throws SolidFuseException;
+    Optional<FullFetchResponse> fetch(SolidNonRDFSource resource) throws SolidFuseException;
+
+    Optional<FetchResponse> fetch(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException;
 
     void remove(SolidNonRDFSource resource);
 

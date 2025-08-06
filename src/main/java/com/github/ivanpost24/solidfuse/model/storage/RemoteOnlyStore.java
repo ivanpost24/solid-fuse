@@ -94,13 +94,29 @@ public class RemoteOnlyStore implements RDFStore, NonRDFStore {
     }
 
     @Override
-    public Optional<NonRDFStore.FetchResponse> fetch(SolidNonRDFSource resource) throws SolidFuseException {
+    public Optional<NonRDFStore.FullFetchResponse> fetch(SolidNonRDFSource resource) throws SolidFuseException {
         log.trace("{}.fetch(resource={})", this, resource);
         if (!contains(resource)) {
             return Optional.empty();
         }
         SolidClient.Response<InputStream> response = client.get(resource);
-        return Optional.of(new NonRDFStore.FetchResponse(response.data(), SolidHttpMetadata.parse(response.headers())));
+        return Optional.of(new FullFetchResponse(response.data(), SolidHttpMetadata.parse(response.headers())));
+    }
+
+    @Override
+    public Optional<NonRDFStore.FetchResponse> fetch(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException {
+        log.trace("{}.fetch(resource={}, offset={}, length={})", this, resource, offset, length);
+        if (!contains(resource)) {
+            return Optional.empty();
+        }
+        SolidClient.Response<InputStream> response = client.get(resource, offset, length);
+        if (response.range().isPresent()) {
+            SolidClient.Range range = response.range().get();
+            return Optional.of(new PartialFetchResponse(response.data(), SolidHttpMetadata.parse(response.headers()),
+                    range.start(), range.length()));
+        } else {
+            return Optional.of(new FullFetchResponse(response.data(), SolidHttpMetadata.parse(response.headers())));
+        }
     }
 
     public void register(SolidRDFSource resource) {

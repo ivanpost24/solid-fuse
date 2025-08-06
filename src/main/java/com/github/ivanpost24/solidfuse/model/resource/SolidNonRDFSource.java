@@ -45,7 +45,7 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
      * @throws SolidFuseException something went wrong when fetching the resource
      */
     public InputStream getInputStream() throws SolidFuseException {
-        return store.fetch(this).map(NonRDFStore.FetchResponse::data).orElseThrow(() ->
+        return store.fetch(this).map(NonRDFStore.FullFetchResponse::data).orElseThrow(() ->
                 new InvalidResourceException("Resource " + getIdentifier() + " not in its own store. " +
                         "This is probably an implementation error."));
     }
@@ -78,8 +78,10 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
     public synchronized int read(Pointer buffer, long offset, long length) throws SolidFuseException {
         try (PipedOutputStream out = new PipedOutputStream(); PipedInputStream reader = new PipedInputStream(out)) {
             log.debug("{}: Reading (non-RDF) (offset = {}, length = {})...", getIdentifier(), offset, length);
-            long nextOffset = 0;
-            try (InputStream data = getInputStream()) {
+            NonRDFStore.FetchResponse response = store.fetch(this, offset, length).orElseThrow(() ->
+                    new InvalidResourceException("Resource " + getIdentifier() + " not in its own store. " +
+                            "This is probably an implementation error."));
+            try (InputStream data = response.data()) {
                 Future<?> writeFuture = getContext().getExecutorService().submit(() -> {
                     try (out) {
                         data.transferTo(out);
@@ -89,20 +91,30 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
                         throw new WrapperRuntimeException(new SolidFuseException(e));
                     }
                 });
+
                 final byte[] buf = new byte[4096];
                 int bytesRead;
                 long currentOffset;
-                reader.skipNBytes(offset);
+                long nextOffset;
+                switch (response) {
+                    case NonRDFStore.FullFetchResponse _ -> {
+                        reader.skipNBytes(offset);
+                        nextOffset = 0;
+                    }
+                    case NonRDFStore.PartialFetchResponse partialResponse -> {
+                        reader.skipNBytes(Math.max(offset - partialResponse.offset(), 0));
+                        nextOffset = Math.max(partialResponse.offset() - offset, 0);
+                    }
+                }
                 while ((bytesRead = reader.read(buf)) != -1) {
-                    log.debug("{}: Read {} bytes", getIdentifier(), bytesRead);
                     currentOffset = nextOffset;
                     nextOffset = Math.min(currentOffset + bytesRead, length);
                     buffer.put(currentOffset, buf, 0, (int) (nextOffset - currentOffset));
                 }
                 log.debug("{}: Finished reading.", getIdentifier());
                 writeFuture.get();
+                return (int) nextOffset;
             }
-            return (int) nextOffset;
         } catch (EOFException e) {
             return 0;
         } catch (IOException | InterruptedException e) {
