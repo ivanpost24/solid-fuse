@@ -65,12 +65,14 @@ public final class SolidFuseFilesystem extends FuseStubFS {
                final SolidResource resource = registry.get(fusePath);
                final SolidDescription description = context.getMetadataStore().getDescription(resource);
 
-               description.getSize().ifPresent(size -> {
-                   log.debug("{}: st_size = {}", fusePath, size);
-                   stat.st_size.set(size);
-                   stat.st_blksize.set(4096);
-                   stat.st_blocks.set(Math.ceil((double) size / 4096));
-               });
+               if (!(resource instanceof SolidContainerResource)) {
+                   description.getSize().ifPresent(size -> {
+                       log.debug("{}: st_size = {}", fusePath, size);
+                       stat.st_size.set(size);
+                       stat.st_blksize.set(4096);
+                       stat.st_blocks.set(Math.ceil((double) size / 4096));
+                   });
+               }
 
                Optional<Instant> lastModified = description.getLastModifiedTime();
                lastModified.ifPresent(mtim -> {
