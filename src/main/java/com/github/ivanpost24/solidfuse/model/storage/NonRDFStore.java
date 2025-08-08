@@ -1,12 +1,11 @@
 package com.github.ivanpost24.solidfuse.model.storage;
 
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
+import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.SolidHttpMetadata;
 import com.github.ivanpost24.solidfuse.model.resource.SolidNonRDFSource;
 
-import java.io.InputStream;
 import java.time.Instant;
-import java.util.Optional;
 
 /**
  * <p>An interface for stores which contain non-RDF information sources.</p>
@@ -17,21 +16,7 @@ import java.util.Optional;
  */
 public interface NonRDFStore {
 
-    sealed interface FetchResponse permits FullFetchResponse, PartialFetchResponse {
-
-        InputStream data();
-        SolidHttpMetadata metadata();
-
-    }
-
-    /**
-     * Record for results of {@link #fetch(SolidNonRDFSource)}.
-     * @param data an {@link InputStream} from which data on this resource can be read
-     * @param metadata metadata extracted from HTTP response headers
-     */
-    record FullFetchResponse(InputStream data, SolidHttpMetadata metadata) implements FetchResponse {}
-
-    record PartialFetchResponse(InputStream data, SolidHttpMetadata metadata, long offset, long length) implements FetchResponse {}
+    SolidContext getContext();
 
     /**
      * Returns {@code true} if this store contains the given non-RDF source.
@@ -53,17 +38,17 @@ public interface NonRDFStore {
      *         contain the given resource
      * @throws SolidFuseException something bad happened when retrieving the metadata
      */
-    Optional<SolidHttpMetadata> fetchHttpMetadata(SolidNonRDFSource resource) throws SolidFuseException;
+    SolidHttpMetadata fetchHttpMetadata(SolidNonRDFSource resource) throws SolidFuseException;
 
     /**
      * Fetches the given non-RDF source from this store.
      * @param resource non-RDF source to retrieve
-     * @return a {@link RDFStore.FetchResponse} containing the resource's data
+     * @return a {@link RDFStore.ModelFetchResponse} containing the resource's data
      * @throws SolidFuseException something bad happened when retrieving the resource
      */
-    Optional<FullFetchResponse> fetch(SolidNonRDFSource resource) throws SolidFuseException;
+    FetchResponse.Full fetch(SolidNonRDFSource resource) throws SolidFuseException;
 
-    Optional<FetchResponse> fetch(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException;
+    FetchResponse fetch(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException;
 
     void remove(SolidNonRDFSource resource);
 
@@ -74,7 +59,7 @@ public interface NonRDFStore {
      *         optional, or empty if this store does not contain the given resource
      * @throws SolidFuseException something bad happened when retrieving the last-updated time
      */
-    Optional<Instant> getLastUpdated(SolidNonRDFSource resource) throws SolidFuseException;
+    Instant getLastUpdated(SolidNonRDFSource resource) throws SolidFuseException;
 
     /**
      * <p>Checks whether the given non-RDF source has been marked as expired.</p>

@@ -1,9 +1,9 @@
 package com.github.ivanpost24.solidfuse.model.resource;
 
-import com.github.ivanpost24.solidfuse.exceptions.InvalidResourceException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.exceptions.WrapperRuntimeException;
 import com.github.ivanpost24.solidfuse.model.SolidContext;
+import com.github.ivanpost24.solidfuse.model.storage.FetchResponse;
 import com.github.ivanpost24.solidfuse.model.storage.NonRDFStore;
 import jnr.ffi.Pointer;
 import org.apache.logging.log4j.LogManager;
@@ -45,9 +45,7 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
      * @throws SolidFuseException something went wrong when fetching the resource
      */
     public InputStream getInputStream() throws SolidFuseException {
-        return store.fetch(this).map(NonRDFStore.FullFetchResponse::data).orElseThrow(() ->
-                new InvalidResourceException("Resource " + getIdentifier() + " not in its own store. " +
-                        "This is probably an implementation error."));
+        return store.fetch(this).data();
     }
 
     /**
@@ -78,9 +76,7 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
     public synchronized int read(Pointer buffer, long offset, long length) throws SolidFuseException {
         try (PipedOutputStream out = new PipedOutputStream(); PipedInputStream reader = new PipedInputStream(out)) {
             log.debug("{}: Reading (non-RDF) (offset = {}, length = {})...", getIdentifier(), offset, length);
-            NonRDFStore.FetchResponse response = store.fetch(this, offset, length).orElseThrow(() ->
-                    new InvalidResourceException("Resource " + getIdentifier() + " not in its own store. " +
-                            "This is probably an implementation error."));
+            FetchResponse response = store.fetch(this, offset, length);
             try (InputStream data = response.data()) {
                 Future<?> writeFuture = getContext().getExecutorService().submit(() -> {
                     try (out) {
@@ -97,11 +93,11 @@ public non-sealed class SolidNonRDFSource extends SolidResource {
                 long currentOffset;
                 long nextOffset;
                 switch (response) {
-                    case NonRDFStore.FullFetchResponse _ -> {
+                    case FetchResponse.Full _ -> {
                         reader.skipNBytes(offset);
                         nextOffset = 0;
                     }
-                    case NonRDFStore.PartialFetchResponse partialResponse -> {
+                    case FetchResponse.Partial partialResponse -> {
                         reader.skipNBytes(Math.max(offset - partialResponse.offset(), 0));
                         nextOffset = Math.max(partialResponse.offset() - offset, 0);
                     }

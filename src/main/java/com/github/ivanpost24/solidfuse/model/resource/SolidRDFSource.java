@@ -1,20 +1,16 @@
 package com.github.ivanpost24.solidfuse.model.resource;
 
-import com.github.ivanpost24.solidfuse.exceptions.InvalidResourceException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.exceptions.WrapperRuntimeException;
 import com.github.ivanpost24.solidfuse.model.SolidContext;
+import com.github.ivanpost24.solidfuse.model.storage.FetchResponse;
 import com.github.ivanpost24.solidfuse.model.storage.RDFStore;
 import jnr.ffi.Pointer;
 import org.apache.jena.rdf.model.Model;
-import org.apache.jena.riot.RDFFormat;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.EOFException;
-import java.io.IOException;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
+import java.io.*;
 import java.net.URI;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -51,9 +47,7 @@ public non-sealed class SolidRDFSource extends SolidResource {
      * @throws SolidFuseException something went wrong when fetching the resource
      */
     public Model getModel() throws SolidFuseException {
-        return store.fetch(this).map(RDFStore.FetchResponse::model).orElseThrow(() ->
-                new InvalidResourceException("Resource " + getIdentifier() + " not in its own store. " +
-                        "This is probably an implementation error."));
+        return store.fetchModel(this).model();
     }
 
     /**
@@ -83,27 +77,42 @@ public non-sealed class SolidRDFSource extends SolidResource {
     @Override
     public synchronized int read(Pointer buffer, long offset, long length) throws SolidFuseException {
         try (PipedOutputStream out = new PipedOutputStream(); PipedInputStream reader = new PipedInputStream(out)) {
-            Future<?> writeFuture = getContext().getExecutorService().submit(() -> {
-                try (out) {
-                    store.serialize(this, RDFFormat.TURTLE_PRETTY, out);
-                } catch (SolidFuseException e) {
-                    throw new WrapperRuntimeException(e);
-                } catch (IOException e) {
-                    throw new WrapperRuntimeException(new SolidFuseException(e));
+            log.debug("{}: Reading (RDF) (offset = {}, length = {})...", getIdentifier(), offset, length);
+            FetchResponse response = store.fetch(this, offset, length);
+            try (InputStream data = response.data()) {
+                Future<?> writeFuture = getContext().getExecutorService().submit(() -> {
+                    try (out) {
+                        data.transferTo(out);
+                    } catch (SolidFuseException e) {
+                        throw new WrapperRuntimeException(e);
+                    } catch (IOException e) {
+                        throw new WrapperRuntimeException(new SolidFuseException(e));
+                    }
+                });
+
+                final byte[] buf = new byte[4096];
+                int bytesRead;
+                long currentOffset;
+                long nextOffset;
+                switch (response) {
+                    case FetchResponse.Full _ -> {
+                        reader.skipNBytes(offset);
+                        nextOffset = 0;
+                    }
+                    case FetchResponse.Partial partialResponse -> {
+                        reader.skipNBytes(Math.max(offset - partialResponse.offset(), 0));
+                        nextOffset = Math.max(partialResponse.offset() - offset, 0);
+                    }
                 }
-            });
-            final byte[] buf = new byte[4096];
-            int bytesRead;
-            long currentOffset;
-            long nextOffset = 0;
-            reader.skipNBytes(offset);
-            while ((bytesRead = reader.read(buf)) != -1) {
-                currentOffset = nextOffset;
-                nextOffset = Math.min(currentOffset + bytesRead, length);
-                buffer.put(currentOffset, buf, 0, (int) (nextOffset - currentOffset));
+                while ((bytesRead = reader.read(buf)) != -1) {
+                    currentOffset = nextOffset;
+                    nextOffset = Math.min(currentOffset + bytesRead, length);
+                    buffer.put(currentOffset, buf, 0, (int) (nextOffset - currentOffset));
+                }
+                log.debug("{}: Finished reading.", getIdentifier());
+                writeFuture.get();
+                return (int) nextOffset;
             }
-            writeFuture.get();
-            return (int) nextOffset;
         } catch (EOFException e) {
             return 0;
         } catch (IOException | InterruptedException e) {

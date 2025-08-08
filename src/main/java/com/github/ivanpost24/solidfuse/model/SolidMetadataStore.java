@@ -20,9 +20,9 @@ public class SolidMetadataStore {
     private final NamedGraphStore containerResources;
     private final NamedGraphStore descriptionResources;
 
-    public SolidMetadataStore(SolidClient client) {
-        this.containerResources = new NamedGraphStore(client);
-        this.descriptionResources = new NamedGraphStore(client);
+    public SolidMetadataStore(SolidContext context) {
+        this.containerResources = new NamedGraphStore(context);
+        this.descriptionResources = new NamedGraphStore(context);
     }
 
     public NamedGraphStore getContainerStore() {

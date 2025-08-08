@@ -1,9 +1,11 @@
 package com.github.ivanpost24.solidfuse.model.storage;
 
 import com.github.ivanpost24.solidfuse.client.SolidClient;
+import com.github.ivanpost24.solidfuse.exceptions.NoSuchEntityException;
 import com.github.ivanpost24.solidfuse.exceptions.SerializationException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.exceptions.WrapperRuntimeException;
+import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.SolidHttpMetadata;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
@@ -44,14 +46,18 @@ public class NamedGraphStore implements CachedRDFStore {
     private final ConcurrentMap<URI, SolidRDFSource> sources = new ConcurrentHashMap<>();
     private final Set<SolidRDFSource> expiredSources = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    private final SolidClient client;
+    private final SolidContext context;
 
     /**
      * Creates a new {@code NamedGraphStore}.
-     * @param client a Solid client, which will be used to fetch resources
      */
-    public NamedGraphStore(SolidClient client) {
-        this.client = client;
+    public NamedGraphStore(SolidContext context) {
+        this.context = context;
+    }
+
+    @Override
+    public SolidContext getContext() {
+        return context;
     }
 
     /**
@@ -70,33 +76,29 @@ public class NamedGraphStore implements CachedRDFStore {
     }
 
     @Override
-    public boolean serialize(SolidRDFSource resource, RDFFormat format, OutputStream out) throws SolidFuseException {
+    public void serialize(SolidRDFSource resource, RDFFormat format, OutputStream out) throws SolidFuseException {
         log.trace("{}.serialize(resource={} format={} out={})", this, resource.getIdentifier(), format, out);
         try {
-            return fetch(resource).map(response -> {
-                dataset.executeRead(() -> RDFDataMgr.write(out, response.model(), format));
-                return true;
-            }).orElse(false);
+            ModelFetchResponse response = fetchModel(resource);
+            dataset.executeRead(() -> RDFDataMgr.write(out, response.model(), format));
         } catch (RiotException e) {
             throw new SerializationException(e);
         }
     }
 
     @Override
-    public Optional<Instant> getLastUpdated(SolidRDFSource resource) {
+    public Instant getLastUpdated(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.getLastUpdated(resource={})", this, resource);
-        return getLastUpdated(resource.getIdentifier().toString());
-    }
-
-    private Optional<Instant> getLastUpdated(String identifier) {
-        log.trace("{}.getLastUpdated(identifier={})", this, identifier);
+        checkContains(resource);
+        String identifier = resource.getIdentifier().toString();
         return dataset.calculateRead(() -> dataset.getDefaultModel().getGraph().find(
-                        NodeFactory.createURI(identifier),
-                        NodeFactory.createURI(Namespace.dcterms.getString("modified")),
-                        null
-                )
-                .nextOptional()
-                .map(triple -> Instant.parse(triple.getObject().getLiteralLexicalForm())));
+                                NodeFactory.createURI(identifier),
+                                NodeFactory.createURI(Namespace.dcterms.getString("modified")),
+                                null
+                        )
+                        .nextOptional()
+                        .map(triple -> Instant.parse(triple.getObject().getLiteralLexicalForm())))
+                .orElseThrow(() -> new IllegalStateException("No last updated found for identifier " + identifier));
     }
 
     @Override
@@ -106,46 +108,55 @@ public class NamedGraphStore implements CachedRDFStore {
     }
 
     @Override
-    public Optional<SolidHttpMetadata> fetchHttpMetadata(SolidRDFSource resource) throws SolidFuseException {
+    public SolidHttpMetadata fetchHttpMetadata(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.fetchHttpMetadata(resource={})", this, resource);
-        if (!contains(resource)) {
-            return Optional.empty();
-        }
+        checkContains(resource);
         if (hasExpired(resource)) {
-            SolidHttpMetadata metadata = SolidHttpMetadata.parse(client.head(resource));
+            SolidHttpMetadata metadata = SolidHttpMetadata.parse(context.getClient().head(resource));
             metadataCache.put(resource, metadata);
-            return Optional.of(metadata);
+            return metadata;
         }
-        return Optional.ofNullable(metadataCache.get(resource));
+        return Objects.requireNonNull(metadataCache.get(resource));
     }
 
     @Override
-    public Optional<RDFStore.FetchResponse> fetch(SolidRDFSource resource) throws SolidFuseException {
+    public FetchResponse.Full fetch(SolidRDFSource resource) throws SolidFuseException {
+        return CachedRDFStore.super.fetch(resource);
+    }
+
+    @Override
+    public ModelFetchResponse fetchModel(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.fetch(resource={})", this, resource);
-        if (!contains(resource)) {
-            return Optional.empty();
-        }
+        checkContains(resource);
         if (hasExpired(resource)) {
-            SolidClient.Response<Model> response = client.get(resource);
+            SolidClient.Response<Model> response = context.getClient().getModel(resource);
             SolidHttpMetadata metadata = SolidHttpMetadata.parse(response.headers());
             update(resource, response.data(), metadata);
             expiredSources.remove(resource);
-            return Optional.of(new FetchResponse(response.data(), metadata));
+            return new ModelFetchResponse(response.data(), metadata);
         } else {
             Model model = dataset.calculateRead(() -> dataset.getNamedModel(resource.getIdentifier().toString()));
             SolidHttpMetadata metadata = metadataCache.get(resource);
             if (model != null && metadata != null) {
-                return Optional.of(new FetchResponse(model, metadata));
+                return new ModelFetchResponse(model, metadata);
             } else {
-                return Optional.empty();
+                if (model != null) {
+                    throw new IllegalStateException("Missing metadata for resource " + resource.getIdentifier());
+                } else if (metadata != null) {
+                    throw new IllegalStateException("Missing model for resource " + resource.getIdentifier());
+                } else {
+                    throw new IllegalStateException(
+                            "Missing model and metadata for resource " + resource.getIdentifier());
+                }
             }
         }
     }
 
     @Override
-    public Optional<Model> getCachedVersion(SolidRDFSource resource) {
+    public Model getCachedModel(SolidRDFSource resource) throws NoSuchEntityException {
         log.trace("{}.getCachedVersion(resource={})", this, resource);
-        return Optional.ofNullable(dataset.getNamedModel(resource.getIdentifier().toString()));
+        checkContains(resource);
+        return dataset.getNamedModel(resource.getIdentifier().toString());
     }
 
     @Override
@@ -194,9 +205,9 @@ public class NamedGraphStore implements CachedRDFStore {
                                        ? extends SolidFuseException> function) throws SolidFuseException {
         log.trace("{}.findAndThen(subject={}, predicate={}, object={}, function={})",
                 this, subject, predicate, object, function);
-        final Map<SolidRDFSource, RDFStore.FetchResponse> needToUpdate = new HashMap<>();
+        final Map<SolidRDFSource, ModelFetchResponse> needToUpdate = new HashMap<>();
         try {
-            return dataset.calculate(() -> {
+            RT result = dataset.calculate(() -> {
                 log.debug("Executing query [ {} {} {} ]",
                         subject == null ? "?" : subject,
                         predicate == null ? "?" : predicate,
@@ -211,9 +222,9 @@ public class NamedGraphStore implements CachedRDFStore {
                                     log.debug("{} expired; fetching again", identifier);
                                     final SolidClient.Response<Model> response;
                                     try {
-                                        response = client.get(resource);
+                                        response = context.getClient().getModel(resource);
                                         needToUpdate.put(resource,
-                                                new FetchResponse(response.data(),
+                                                new ModelFetchResponse(response.data(),
                                                         SolidHttpMetadata.parse(response.headers())));
                                     } catch (SolidFuseException e) {
                                         throw new WrapperRuntimeException(e);
@@ -228,11 +239,15 @@ public class NamedGraphStore implements CachedRDFStore {
                     throw new WrapperRuntimeException(e);
                 }
             });
+            writeUpdates(needToUpdate);
+            return result;
         } catch (WrapperRuntimeException e) {
+            try {
+                writeUpdates(needToUpdate);
+            } catch (Exception e1) {
+                log.error(e1.getMessage(), e1);
+            }
             throw (SolidFuseException) e.unwrap();
-        } finally {
-            dataset.executeWrite(() -> needToUpdate.forEach((resource, response) ->
-                    update(resource, response.model(), response.metadata())));
         }
     }
 
@@ -267,7 +282,7 @@ public class NamedGraphStore implements CachedRDFStore {
      * @param resource subject resource for which to find the property
      * @param property URI for the property to find
      * @return value of the property if the information was found wrapped in an optional, or empty if not found
-     * @throws SolidFuseException
+     * @throws SolidFuseException something went wrong while performing the query
      */
     public Optional<Node> getProperty(SolidResource resource, URI property) throws SolidFuseException {
         log.trace("{}.getProperty(resource={}, property={})", this, resource, property);
@@ -291,8 +306,15 @@ public class NamedGraphStore implements CachedRDFStore {
         expiredSources.add(resource);
     }
 
-    private void update(SolidRDFSource resource, Model model, SolidHttpMetadata metadata) {
+    private void checkContains(SolidRDFSource resource) throws NoSuchEntityException {
+        if (!contains(resource)) {
+            throw new NoSuchEntityException(this + " does not contain resource " + resource.getIdentifier());
+        }
+    }
+
+    private void update(SolidRDFSource resource, Model model, SolidHttpMetadata metadata) throws NoSuchEntityException {
         log.trace("{}.update(resource={}, model={}, metadata={})", this, resource, model, metadata);
+        checkContains(resource);
         if (contains(resource)) {
             dataset.executeWrite(() -> {
                 final String name = resource.getIdentifier().toString();
@@ -313,6 +335,20 @@ public class NamedGraphStore implements CachedRDFStore {
                 metadataCache.put(resource, metadata);
                 expiredSources.remove(resource);
             });
+        }
+    }
+
+    private void writeUpdates(Map<SolidRDFSource, ModelFetchResponse> needToUpdate) throws SolidFuseException {
+        try {
+            dataset.executeWrite(() -> needToUpdate.forEach((resource, response) -> {
+                try {
+                    update(resource, response.model(), response.metadata());
+                } catch (NoSuchEntityException e) {
+                    throw new WrapperRuntimeException(e);
+                }
+            }));
+        } catch (WrapperRuntimeException e) {
+            throw (SolidFuseException) e.unwrap();
         }
     }
 

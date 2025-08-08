@@ -5,6 +5,8 @@ import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.SolidDescription;
 import jnr.ffi.Pointer;
 import org.apache.jena.graph.Node;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.lang.ref.WeakReference;
 import java.net.URI;
@@ -18,6 +20,7 @@ import java.util.Optional;
  */
 public sealed abstract class SolidResource permits SolidRDFSource, SolidNonRDFSource {
 
+    private static final Logger log = LogManager.getLogger(SolidResource.class);
     private final WeakReference<SolidContext> context;
 
     private final URI identifier;

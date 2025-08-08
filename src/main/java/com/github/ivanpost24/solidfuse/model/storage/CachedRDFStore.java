@@ -3,13 +3,14 @@ package com.github.ivanpost24.solidfuse.model.storage;
 import com.github.ivanpost24.solidfuse.exceptions.SerializationException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
+import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
+import com.github.ivanpost24.solidfuse.util.ExceptionalPipedInputStream;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.apache.jena.riot.RiotException;
 
-import java.io.OutputStream;
-import java.util.Optional;
+import java.io.*;
 
 /**
  * An interface for {@link RDFStore}s that cache resource data locally.
@@ -22,7 +23,37 @@ public interface CachedRDFStore extends RDFStore {
      * @return cached resource data wrapped in an optional, or empty if there is no cached version
      * @throws SolidFuseException something went wrong while retrieving the cached version of the resource
      */
-    Optional<? extends Model> getCachedVersion(SolidRDFSource resource) throws SolidFuseException;
+    default InputStream getCachedVersion(SolidRDFSource resource) throws SolidFuseException {
+        try {
+            PipedOutputStream out = new PipedOutputStream();
+            ExceptionalPipedInputStream in = new ExceptionalPipedInputStream(out);
+            getContext().getExecutorService().submit(() -> {
+                try (out) {
+                    Model model = getCachedModel(resource);
+                    if (model.supportsTransactions()) {
+                        model.executeInTxn(() -> RDFDataMgr.write(out, model, RDFFormat.TURTLE_PRETTY));
+                    } else {
+                        RDFDataMgr.write(out, model, RDFFormat.TURTLE_PRETTY);
+                    }
+                } catch (IOException e) {
+                    in.markException(e);
+                }
+            });
+            return in;
+        } catch (RiotException e) {
+            throw new SerializationException(e);
+        } catch (IOException e) {
+            throw new SolidFuseException(e);
+        }
+    }
+
+    /**
+     * Retrieves the cached data for the provided RDF source.
+     * @param resource resource for which to retrieve the cached version
+     * @return cached resource data wrapped in an optional, or empty if there is no cached version
+     * @throws SolidFuseException something went wrong while retrieving the cached version of the resource
+     */
+    Model getCachedModel(SolidRDFSource resource) throws SolidFuseException;
 
     /**
      * Serializes the cached data for the given RDF source using the given format into the given {@link OutputStream}.
@@ -33,16 +64,14 @@ public interface CachedRDFStore extends RDFStore {
      *         the store
      * @throws SolidFuseException something bad happened when retrieving or serializing the resource
      */
-    default boolean serializeCachedVersion(SolidRDFSource resource, RDFFormat format, OutputStream out) throws SolidFuseException {
+    default void serializeCachedVersion(SolidRDFSource resource, RDFFormat format, OutputStream out) throws SolidFuseException {
         try {
-            return getCachedVersion(resource).map(model -> {
-                if (model.supportsTransactions()) {
-                    model.executeInTxn(() -> RDFDataMgr.write(out, model, format));
-                } else {
-                    RDFDataMgr.write(out, model, format);
-                }
-                return true;
-            }).orElse(false);
+            Model model = getCachedModel(resource);
+            if (model.supportsTransactions()) {
+                model.executeInTxn(() -> RDFDataMgr.write(out, model, format));
+            } else {
+                RDFDataMgr.write(out, model, format);
+            }
         } catch (RiotException e) {
             throw new SerializationException(e);
         }

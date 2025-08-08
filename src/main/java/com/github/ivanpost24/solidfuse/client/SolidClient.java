@@ -1,7 +1,6 @@
 package com.github.ivanpost24.solidfuse.client;
 
 import com.github.ivanpost24.solidfuse.exceptions.*;
-import com.github.ivanpost24.solidfuse.model.resource.SolidNonRDFSource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import com.github.ivanpost24.solidfuse.web.HttpException;
@@ -184,7 +183,7 @@ public class SolidClient extends ContainerLifeCycle {
      * @throws SolidFuseException the Solid server returned an error status code (4xx-5xx), or an error occurred while
      *                            awaiting a response or processing the server's response
      */
-    public SolidClient.Response<Model> get(SolidRDFSource resource) throws SolidFuseException {
+    public SolidClient.Response<Model> getModel(SolidRDFSource resource) throws SolidFuseException {
         InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
             Request request = httpClient.newRequest(resource.getIdentifier())
@@ -194,7 +193,7 @@ public class SolidClient extends ContainerLifeCycle {
             request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
 
-            log.debug("{} -> {}", request, response);
+            log.debug("{} -> {}\n{}", request, response, response.getHeaders().asString());
             return switch (response.getStatus()) {
                 case HttpStatus.OK_200 -> {
                     Model model = ModelFactory.createDefaultModel();
@@ -226,7 +225,7 @@ public class SolidClient extends ContainerLifeCycle {
      * @throws SolidFuseException the Solid server returned an error status code (4xx-5xx), or an error occurred while
      *                            awaiting a response or processing the server's response
      */
-    public SolidClient.Response<InputStream> get(SolidNonRDFSource resource) throws SolidFuseException {
+    public SolidClient.Response<InputStream> get(SolidResource resource) throws SolidFuseException {
         InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
             Request request = httpClient.newRequest(resource.getIdentifier())
@@ -235,7 +234,7 @@ public class SolidClient extends ContainerLifeCycle {
             request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
 
-            log.debug("{} -> {} {}", request, response.getStatus(), response.getReason());
+            log.debug("{} -> {} {}\n{}", request, response.getStatus(), response.getReason(), response.getHeaders().asString());
             return switch (response.getStatus()) {
                 case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
                 case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
@@ -258,7 +257,7 @@ public class SolidClient extends ContainerLifeCycle {
      * @throws SolidFuseException the Solid server returned an error status code (4xx-5xx), or an error occurred while
      *                            awaiting a response or processing the server's response
      */
-    public SolidClient.Response<InputStream> get(SolidNonRDFSource resource, long offset, long length) throws SolidFuseException {
+    public SolidClient.Response<InputStream> get(SolidResource resource, long offset, long length) throws SolidFuseException {
         InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
             Request request = httpClient.newRequest(resource.getIdentifier())
@@ -268,7 +267,7 @@ public class SolidClient extends ContainerLifeCycle {
             log.debug("{}\n{}", request, request.getHeaders().asString());
             request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
-            log.debug("{} -> {} {}", request, response.getStatus(), response.getReason());
+            log.debug("{} -> {} {}\n{}", request, response.getStatus(), response.getReason(), response.getHeaders().asString());
             return switch (response.getStatus()) {
                 case HttpStatus.PARTIAL_CONTENT_206 ->
                         new Response<>(listener.getInputStream(), response.getHeaders(),

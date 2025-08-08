@@ -39,8 +39,8 @@ public class SolidContext extends ContainerLifeCycle {
     public SolidContext(ExecutorService executor) {
         this.client = new SolidClient(executor);
         addManaged(this.client);
-        this.metadataStore = new SolidMetadataStore(client);
-        this.remoteOnlyStore = new RemoteOnlyStore(client);
+        this.metadataStore = new SolidMetadataStore(this);
+        this.remoteOnlyStore = new RemoteOnlyStore(this);
         this.executor = executor;
     }
 
