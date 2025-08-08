@@ -40,6 +40,10 @@ public interface NonRDFStore {
      */
     SolidHttpMetadata fetchHttpMetadata(SolidNonRDFSource resource) throws SolidFuseException;
 
+    default void updateIfNecessary(SolidNonRDFSource resource) throws SolidFuseException {
+        fetch(resource);
+    }
+
     /**
      * Fetches the given non-RDF source from this store.
      * @param resource non-RDF source to retrieve

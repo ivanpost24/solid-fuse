@@ -7,7 +7,6 @@ import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.storage.RDFStore;
 import com.github.ivanpost24.solidfuse.web.Namespace;
 import io.mikael.urlbuilder.UrlBuilder;
-import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
 
 import java.net.URI;
@@ -48,7 +47,7 @@ public class SolidContainerResource extends SolidRDFSource {
     public Set<URI> getContentUris() throws SolidFuseException {
         try {
             return getModel().getGraph()
-                    .stream(NodeFactory.createURI(getIdentifier().toString()),
+                    .stream(asNode(),
                             Namespace.ldp.getNode("contains"),
                             null)
                     .map(Triple::getObject)

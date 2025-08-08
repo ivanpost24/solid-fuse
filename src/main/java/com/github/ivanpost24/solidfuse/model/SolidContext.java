@@ -8,6 +8,8 @@ import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import com.github.ivanpost24.solidfuse.model.storage.RemoteOnlyStore;
 import com.github.ivanpost24.solidfuse.web.Namespace;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.util.component.ContainerLifeCycle;
 
 import java.net.URI;
@@ -25,6 +27,7 @@ import java.util.concurrent.ExecutorService;
  */
 public class SolidContext extends ContainerLifeCycle {
 
+    private static final Logger log = LogManager.getLogger(SolidContext.class);
     private final SolidClient client;
     private final SolidMetadataStore metadataStore;
     private final RemoteOnlyStore remoteOnlyStore;
@@ -76,6 +79,7 @@ public class SolidContext extends ContainerLifeCycle {
         } else {
             resource = new SolidNonRDFSource(this, identifier, null);
         }
+        log.debug("Resource {} DAO created with type {}", identifier, resource.getClass().getTypeName());
         return resource;
     }
 

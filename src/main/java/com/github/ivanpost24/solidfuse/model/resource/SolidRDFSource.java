@@ -1,19 +1,15 @@
 package com.github.ivanpost24.solidfuse.model.resource;
 
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
-import com.github.ivanpost24.solidfuse.exceptions.WrapperRuntimeException;
 import com.github.ivanpost24.solidfuse.model.SolidContext;
+import com.github.ivanpost24.solidfuse.model.SolidHttpMetadata;
 import com.github.ivanpost24.solidfuse.model.storage.FetchResponse;
 import com.github.ivanpost24.solidfuse.model.storage.RDFStore;
-import jnr.ffi.Pointer;
 import org.apache.jena.rdf.model.Model;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.*;
 import java.net.URI;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 
 /**
  * Represents an RDF source stored on a Solid server.
@@ -75,54 +71,22 @@ public non-sealed class SolidRDFSource extends SolidResource {
     }
 
     @Override
-    public synchronized int read(Pointer buffer, long offset, long length) throws SolidFuseException {
-        try (PipedOutputStream out = new PipedOutputStream(); PipedInputStream reader = new PipedInputStream(out)) {
-            log.debug("{}: Reading (RDF) (offset = {}, length = {})...", getIdentifier(), offset, length);
-            FetchResponse response = store.fetch(this, offset, length);
-            try (InputStream data = response.data()) {
-                Future<?> writeFuture = getContext().getExecutorService().submit(() -> {
-                    try (out) {
-                        data.transferTo(out);
-                    } catch (SolidFuseException e) {
-                        throw new WrapperRuntimeException(e);
-                    } catch (IOException e) {
-                        throw new WrapperRuntimeException(new SolidFuseException(e));
-                    }
-                });
-
-                final byte[] buf = new byte[4096];
-                int bytesRead;
-                long currentOffset;
-                long nextOffset;
-                switch (response) {
-                    case FetchResponse.Full _ -> {
-                        reader.skipNBytes(offset);
-                        nextOffset = 0;
-                    }
-                    case FetchResponse.Partial partialResponse -> {
-                        reader.skipNBytes(Math.max(offset - partialResponse.offset(), 0));
-                        nextOffset = Math.max(partialResponse.offset() - offset, 0);
-                    }
-                }
-                while ((bytesRead = reader.read(buf)) != -1) {
-                    currentOffset = nextOffset;
-                    nextOffset = Math.min(currentOffset + bytesRead, length);
-                    buffer.put(currentOffset, buf, 0, (int) (nextOffset - currentOffset));
-                }
-                log.debug("{}: Finished reading.", getIdentifier());
-                writeFuture.get();
-                return (int) nextOffset;
-            }
-        } catch (EOFException e) {
-            return 0;
-        } catch (IOException | InterruptedException e) {
-            throw new SolidFuseException(e);
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof WrapperRuntimeException wrapperException) {
-                throw (SolidFuseException) wrapperException.unwrap();
-            }
-            throw new SolidFuseException(e.getCause());
-        }
+    public SolidHttpMetadata fetchHttpMetadata() throws SolidFuseException {
+        return store.fetchHttpMetadata(this);
     }
 
+    @Override
+    public void updateIfNecessary() throws SolidFuseException {
+        store.updateIfNecessary(this);
+    }
+
+    @Override
+    public FetchResponse.Full fetch() throws SolidFuseException {
+        return store.fetch(this);
+    }
+
+    @Override
+    public FetchResponse fetch(long offset, long length) throws SolidFuseException {
+        return store.fetch(this, offset, length);
+    }
 }

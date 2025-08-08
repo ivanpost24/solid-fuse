@@ -4,9 +4,14 @@ import com.github.ivanpost24.solidfuse.exceptions.*;
 import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import io.mikael.urlbuilder.UrlBuilder;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.net.URI;
-import java.util.*;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -14,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class SolidFuseResourceRegistry {
 
+    private static final Logger log = LogManager.getLogger(SolidFuseResourceRegistry.class);
     private final URI remoteRoot;
     private final SolidContext context;
 
@@ -44,6 +50,9 @@ public class SolidFuseResourceRegistry {
         if (localResource.isPresent()) {
             return localResource.get();
         } else {
+            if (!path.isRoot()) {
+                get(path.getParent()).updateIfNecessary();
+            }
             URI identifier = remoteRoot.resolve(URI.create("/").relativize(path.asUri()));
             SolidResource resource;
             try {
@@ -54,6 +63,7 @@ public class SolidFuseResourceRegistry {
                     resource = context.createResource(identifier);
                 }
             } catch (NoSuchEntityException | PermissionDeniedException e) {
+                log.debug("Path {} determined to not exist", path);
                 knownInvalidPaths.add(path);
                 throw e;
             }
@@ -115,6 +125,7 @@ public class SolidFuseResourceRegistry {
     }
 
     private void register(FusePath path, SolidResource resource) {
+        log.debug("Registering resource {} for path {}", resource, path);
         resources.put(path, resource);
     }
 

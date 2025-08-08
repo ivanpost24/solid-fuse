@@ -20,6 +20,12 @@
       <AppenderRef ref="Console"/>
     </Logger>
 
+    <Logger name="com.github.ivanpost24.solidfuse.model.SolidContext"
+            level="DEBUG"
+            includeLocation="true">
+      <AppenderRef ref="Console"/>
+    </Logger>
+
     <Logger name="com.github.ivanpost24.solidfuse.client.SolidClient"
             level="DEBUG"
             includeLocation="true">
@@ -27,6 +33,24 @@
     </Logger>
 
     <Logger name="com.github.ivanpost24.solidfuse.model.resource.SolidNonRDFSource"
+            level="DEBUG"
+            includeLocation="true">
+      <AppenderRef ref="Console"/>
+    </Logger>
+
+    <Logger name="com.github.ivanpost24.solidfuse.fuse.SolidFuseResourceRegistry"
+            level="DEBUG"
+            includeLocation="true">
+      <AppenderRef ref="Console"/>
+    </Logger>
+
+    <Logger name="com.github.ivanpost24.solidfuse.model.SolidMetadataStore"
+            level="DEBUG"
+            includeLocation="true">
+      <AppenderRef ref="Console"/>
+    </Logger>
+
+    <Logger name="com.github.ivanpost24.solidfuse.model.storage.NamedGraphStore"
             level="DEBUG"
             includeLocation="true">
       <AppenderRef ref="Console"/>

@@ -14,7 +14,10 @@ import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.apache.jena.riot.RiotException;
 
-import java.io.*;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PipedOutputStream;
 import java.time.Instant;
 
 /**
@@ -49,6 +52,10 @@ public interface RDFStore {
      * @throws SolidFuseException something bad happened when retrieving the metadata
      */
     SolidHttpMetadata fetchHttpMetadata(SolidRDFSource resource) throws SolidFuseException;
+
+    default void updateIfNecessary(SolidRDFSource resource) throws SolidFuseException {
+        fetchModel(resource);
+    }
 
     /**
      * Fetches the given non-RDF source from this store.

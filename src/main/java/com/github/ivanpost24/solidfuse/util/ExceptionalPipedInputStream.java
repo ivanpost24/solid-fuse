@@ -1,7 +1,5 @@
 package com.github.ivanpost24.solidfuse.util;
 
-import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PipedInputStream;

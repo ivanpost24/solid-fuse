@@ -1,6 +1,5 @@
 package com.github.ivanpost24.solidfuse.model;
 
-import com.github.ivanpost24.solidfuse.client.SolidClient;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.model.resource.SolidContainerResource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
@@ -9,6 +8,8 @@ import com.github.ivanpost24.solidfuse.model.storage.NamedGraphStore;
 import org.apache.commons.lang3.function.FailableFunction;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.Triple;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.net.URI;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.stream.Stream;
 
 public class SolidMetadataStore {
 
+    private static final Logger log = LogManager.getLogger(SolidMetadataStore.class);
     private final NamedGraphStore containerResources;
     private final NamedGraphStore descriptionResources;
 

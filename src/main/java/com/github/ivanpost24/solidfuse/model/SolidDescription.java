@@ -14,8 +14,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Optional;
-import java.util.OptionalInt;
-import java.util.stream.IntStream;
+import java.util.OptionalLong;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 /**
@@ -62,18 +62,22 @@ public class SolidDescription {
      * @return size of the described resource in bytes wrapped in an {@link Optional}, or {@link Optional#empty()} if
      *         not found
      */
-    public OptionalInt getSize() throws SolidFuseException {
-        return getProperty(Namespace.stat.getUri("size"))
+    public OptionalLong getSize() throws SolidFuseException {
+        OptionalLong result = getProperty(Namespace.stat.getUri("size"))
                 .filter(Node::isLiteral)
                 .filter(node -> node.getLiteralDatatypeURI().equals(Namespace.xsd.getString("integer")))
-                .flatMapToInt(node -> {
+                .flatMapToLong(node -> {
                     try {
-                        return IntStream.of(Integer.parseUnsignedInt(node.getLiteralLexicalForm()));
+                        return LongStream.of(Long.parseUnsignedLong(node.getLiteralLexicalForm()));
                     } catch (NumberFormatException e) {
-                        return IntStream.empty();
+                        return LongStream.empty();
                     }
                 })
                 .findFirst();
+        if (result.isEmpty()) {
+            return subject.fetchHttpMetadata().getContentLength();
+        }
+        return result;
     }
 
     /**

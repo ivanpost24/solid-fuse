@@ -3,14 +3,16 @@ package com.github.ivanpost24.solidfuse.model.storage;
 import com.github.ivanpost24.solidfuse.exceptions.SerializationException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
-import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import com.github.ivanpost24.solidfuse.util.ExceptionalPipedInputStream;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.apache.jena.riot.RiotException;
 
-import java.io.*;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PipedOutputStream;
 
 /**
  * An interface for {@link RDFStore}s that cache resource data locally.

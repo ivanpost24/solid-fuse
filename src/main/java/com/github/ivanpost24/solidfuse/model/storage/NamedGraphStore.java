@@ -66,7 +66,7 @@ public class NamedGraphStore implements CachedRDFStore {
      * @param out {@link OutputStream} to which the serialization will be written
      * @throws SerializationException an error occurred while serializing the named graph
      */
-    public void serialize(RDFFormat format, OutputStream out) throws SerializationException {
+    public synchronized void serialize(RDFFormat format, OutputStream out) throws SerializationException {
         log.trace("{}.serialize(format={}, out={})",  this, format, out);
         try {
             dataset.executeRead(() -> RDFDataMgr.write(out, dataset, format));
@@ -87,28 +87,27 @@ public class NamedGraphStore implements CachedRDFStore {
     }
 
     @Override
-    public Instant getLastUpdated(SolidRDFSource resource) throws SolidFuseException {
+    public synchronized Instant getLastUpdated(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.getLastUpdated(resource={})", this, resource);
         checkContains(resource);
-        String identifier = resource.getIdentifier().toString();
         return dataset.calculateRead(() -> dataset.getDefaultModel().getGraph().find(
-                                NodeFactory.createURI(identifier),
+                                resource.asNode(),
                                 NodeFactory.createURI(Namespace.dcterms.getString("modified")),
                                 null
                         )
                         .nextOptional()
                         .map(triple -> Instant.parse(triple.getObject().getLiteralLexicalForm())))
-                .orElseThrow(() -> new IllegalStateException("No last updated found for identifier " + identifier));
+                .orElseThrow(() -> new IllegalStateException("No last updated found for " + resource));
     }
 
     @Override
-    public boolean contains(SolidRDFSource resource) {
+    public synchronized boolean contains(SolidRDFSource resource) {
         log.trace("{}.contains(resource={})", this, resource);
         return sources.containsKey(resource.getIdentifier());
     }
 
     @Override
-    public SolidHttpMetadata fetchHttpMetadata(SolidRDFSource resource) throws SolidFuseException {
+    public synchronized SolidHttpMetadata fetchHttpMetadata(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.fetchHttpMetadata(resource={})", this, resource);
         checkContains(resource);
         if (hasExpired(resource)) {
@@ -120,12 +119,7 @@ public class NamedGraphStore implements CachedRDFStore {
     }
 
     @Override
-    public FetchResponse.Full fetch(SolidRDFSource resource) throws SolidFuseException {
-        return CachedRDFStore.super.fetch(resource);
-    }
-
-    @Override
-    public ModelFetchResponse fetchModel(SolidRDFSource resource) throws SolidFuseException {
+    public synchronized ModelFetchResponse fetchModel(SolidRDFSource resource) throws SolidFuseException {
         log.trace("{}.fetch(resource={})", this, resource);
         checkContains(resource);
         if (hasExpired(resource)) {
@@ -153,25 +147,26 @@ public class NamedGraphStore implements CachedRDFStore {
     }
 
     @Override
-    public Model getCachedModel(SolidRDFSource resource) throws NoSuchEntityException {
+    public synchronized Model getCachedModel(SolidRDFSource resource) throws NoSuchEntityException {
         log.trace("{}.getCachedVersion(resource={})", this, resource);
         checkContains(resource);
         return dataset.getNamedModel(resource.getIdentifier().toString());
     }
 
     @Override
-    public void register(SolidRDFSource resource) {
+    public synchronized void register(SolidRDFSource resource) {
         log.trace("{}.register(resource={})", this, resource);
         if (!contains(resource)) {
             Model model = ModelFactory.createDefaultModel();
             dataset.addNamedModel(resource.getIdentifier().toString(), model);
             sources.put(resource.getIdentifier(), resource);
             markAsExpired(resource);
+            log.debug("Registered resource {} in {}", resource, this);
         }
     }
 
     @Override
-    public void remove(SolidRDFSource resource) {
+    public synchronized void remove(SolidRDFSource resource) {
         log.trace("{}.remove(resource={})", this, resource);
         dataset.executeWrite(() -> {
             final String name = resource.getIdentifier().toString();
@@ -197,29 +192,23 @@ public class NamedGraphStore implements CachedRDFStore {
      * @param <RT> type of the operation's result
      * @throws SolidFuseException something went wrong while performing the query or operation
      */
-    public <RT> RT findAndThen(Node subject,
-                               Node predicate,
-                               Node object,
-                               FailableFunction<? super Stream<Triple>,
-                                       ? extends RT,
-                                       ? extends SolidFuseException> function) throws SolidFuseException {
+    public synchronized <RT> RT findAndThen(
+            Node subject,
+            Node predicate,
+            Node object,
+            FailableFunction<? super Stream<Triple>, ? extends RT, ? extends SolidFuseException> function)
+            throws SolidFuseException {
         log.trace("{}.findAndThen(subject={}, predicate={}, object={}, function={})",
                 this, subject, predicate, object, function);
         final Map<SolidRDFSource, ModelFetchResponse> needToUpdate = new HashMap<>();
         try {
             RT result = dataset.calculate(() -> {
-                log.debug("Executing query [ {} {} {} ]",
-                        subject == null ? "?" : subject,
-                        predicate == null ? "?" : predicate,
-                        object == null ? "?" : object);
                 try (Stream<Triple> stream = dataset.asDatasetGraph().stream(Node.ANY, subject, predicate, object)
                         .flatMap(quad -> {
-                            log.debug("Got {}", quad);
                             URI identifier = URI.create(quad.getGraph().getURI());
                             if (sources.containsKey(identifier)) {
                                 final SolidRDFSource resource = sources.get(identifier);
                                 if (hasExpired(resource)) {
-                                    log.debug("{} expired; fetching again", identifier);
                                     final SolidClient.Response<Model> response;
                                     try {
                                         response = context.getClient().getModel(resource);
@@ -287,7 +276,7 @@ public class NamedGraphStore implements CachedRDFStore {
     public Optional<Node> getProperty(SolidResource resource, URI property) throws SolidFuseException {
         log.trace("{}.getProperty(resource={}, property={})", this, resource, property);
         return findAny(
-                NodeFactory.createURI(resource.getIdentifier().toString()),
+                resource.asNode(),
                 NodeFactory.createURI(property.toString()),
                 Node.ANY
         )
