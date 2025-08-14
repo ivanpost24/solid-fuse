@@ -1,10 +1,10 @@
 package com.github.ivanpost24.solidfuse.web;
 
 import com.github.ivanpost24.solidfuse.exceptions.HttpLinkParseException;
-import com.github.ivanpost24.solidfuse.exceptions.WrapperRuntimeException;
-import com.github.ivanpost24.solidfuse.util.CaseInsensitiveString;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -13,9 +13,12 @@ import java.util.stream.Stream;
  */
 public final class HttpLinks {
 
-    private final Map<CaseInsensitiveString, List<HttpLink>> links;
+    private static final Pattern LINK_PATTERN = Pattern.compile(
+            "<([^>\\s]*)>\\s*;\\s*((?:[^,;=\\s]+\\s*=\\s*(?:[^,;\"\\s]+|\"(?:[^\"\\\\]\\\\.)*[^\"\\\\]*\")\\s*;\\s*)*[^,;=\\s]+\\s*=\\s*(?:[^,;\"\\s]+|\"(?:[^\"\\\\]\\\\.)*[^\"\\\\]*\"))");
 
-    private HttpLinks(Map<CaseInsensitiveString, List<HttpLink>> links) {
+    private final CaseInsensitiveMultimap<HttpLink> links;
+
+    public HttpLinks(CaseInsensitiveMultimap<HttpLink> links) {
         this.links = links;
     }
 
@@ -36,22 +39,14 @@ public final class HttpLinks {
      * @throws HttpLinkParseException an error occurred while parsing the given link headers
      */
     public static HttpLinks parse(Collection<String> linkHeaders) throws HttpLinkParseException {
-        try {
-            return new HttpLinks(linkHeaders.stream()
-                    .flatMap(link -> Arrays.stream(link.split(",")))
-                    .map(link -> {
-                        try {
-                            return HttpLink.parse(link);
-                        } catch (HttpLinkParseException e) {
-                            throw new WrapperRuntimeException(e);
-                        }
-                    })
-                    .collect(Collectors.<HttpLink, CaseInsensitiveString>groupingBy(
-                            link -> new CaseInsensitiveString(link.getRelationType()))));
-        } catch (WrapperRuntimeException e) {
-            throw (HttpLinkParseException) e.unwrap();
+        List<HttpLink> links = new ArrayList<>();
+        for (String linkHeader : linkHeaders) {
+            final Matcher linkMatcher = LINK_PATTERN.matcher(linkHeader);
+            while (linkMatcher.find()) {
+                links.add(HttpLink.parse(linkMatcher.group(1), linkMatcher.group(2)));
+            }
         }
-
+        return new HttpLinks(new CaseInsensitiveMultimap<>(links, HttpLink::getRelationType));
     }
 
     /**
@@ -60,11 +55,7 @@ public final class HttpLinks {
      * @return {@link List} of {@link HttpLink}s with the given relationship
      */
     public List<HttpLink> get(String rel) {
-        List<HttpLink> result = links.get(new CaseInsensitiveString(rel));
-        if (result == null) {
-            return List.of();
-        }
-        return Collections.unmodifiableList(result);
+        return links.get(rel);
     }
 
     /**
@@ -72,7 +63,9 @@ public final class HttpLinks {
      * @return {@link Stream} of {@link HttpLink}s
      */
     public Stream<HttpLink> stream() {
-        return links.values().stream().flatMap(Collection::stream);
+        return links.groupedEntries()
+                .map(Map.Entry::getValue)
+                .flatMap(Collection::stream);
     }
 
     /**
@@ -87,4 +80,5 @@ public final class HttpLinks {
     public String toString() {
         return stream().map(HttpLink::toString).collect(Collectors.joining(", "));
     }
+
 }
