@@ -56,7 +56,7 @@ public class RemoteOnlyStore extends MixedStore {
     public SolidHttpMetadata fetchHttpMetadata(SolidResource resource) throws SolidFuseException {
         log.trace("{}.fetchHttpMetadata(resource={})", this, resource);
         checkContains(resource);
-        return SolidHttpMetadata.parse(context.getClient().head(resource));
+        return SolidHttpMetadata.parse(resource.getIdentifier(), context.getClient().head(resource));
     }
 
     @Override
@@ -64,7 +64,8 @@ public class RemoteOnlyStore extends MixedStore {
         log.trace("{}.fetch(resource={})", this, resource);
         checkContains(resource);
         SolidClient.Response<Model> response = context.getClient().getModel(resource);
-        return new ModelFetchResponse(response.data(), SolidHttpMetadata.parse(response.headers()));
+        return new ModelFetchResponse(response.data(),
+                SolidHttpMetadata.parse(resource.getIdentifier(), response.headers()));
     }
 
     @Override
@@ -72,7 +73,8 @@ public class RemoteOnlyStore extends MixedStore {
         log.trace("{}.fetch(resource={})", this, resource);
         checkContains(resource);
         SolidClient.Response<InputStream> response = context.getClient().get(resource);
-        return new FetchResponse.Full(response.data(), SolidHttpMetadata.parse(response.headers()));
+        return new FetchResponse.Full(response.data(),
+                SolidHttpMetadata.parse(resource.getIdentifier(), response.headers()));
     }
 
     @Override
@@ -82,10 +84,12 @@ public class RemoteOnlyStore extends MixedStore {
         SolidClient.Response<InputStream> response = context.getClient().get(resource, offset, length);
         if (response.range().isPresent()) {
             SolidClient.Range range = response.range().get();
-            return new FetchResponse.Partial(response.data(), SolidHttpMetadata.parse(response.headers()),
+            return new FetchResponse.Partial(response.data(),
+                    SolidHttpMetadata.parse(resource.getIdentifier(), response.headers()),
                     range.start(), range.length());
         } else {
-            return new FetchResponse.Full(response.data(), SolidHttpMetadata.parse(response.headers()));
+            return new FetchResponse.Full(response.data(),
+                    SolidHttpMetadata.parse(resource.getIdentifier(), response.headers()));
         }
     }
 

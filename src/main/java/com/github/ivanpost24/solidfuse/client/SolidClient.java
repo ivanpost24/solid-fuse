@@ -240,7 +240,8 @@ public class SolidClient extends ContainerLifeCycle {
             request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
 
-            log.debug("{} -> {} {}\n{}", request, response.getStatus(), response.getReason(), response.getHeaders().asString());
+            log.debug("{} -> {} {}\n{}",
+                    request, response.getStatus(), response.getReason(), response.getHeaders().asString());
             return switch (response.getStatus()) {
                 case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
                 case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
@@ -273,7 +274,8 @@ public class SolidClient extends ContainerLifeCycle {
             log.debug("{}\n{}", request, request.getHeaders().asString());
             request.send(listener);
             org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
-            log.debug("{} -> {} {}\n{}", request, response.getStatus(), response.getReason(), response.getHeaders().asString());
+            log.debug("{} -> {} {}\n{}",
+                    request, response.getStatus(), response.getReason(), response.getHeaders().asString());
             return switch (response.getStatus()) {
                 case HttpStatus.PARTIAL_CONTENT_206 ->
                         new Response<>(listener.getInputStream(), response.getHeaders(),

@@ -14,13 +14,15 @@ import java.util.OptionalLong;
 
 public class SolidHttpMetadata {
 
+    private final URI identifier;
     private final String contentType;
     private final List<URI> rdfTypes;
     private final URI description;
     private final URI storageDescription;
     private final Long contentLength;
 
-    private SolidHttpMetadata(String contentType, List<URI> rdfTypes, URI description, URI storageDescription, Long contentLength) {
+    private SolidHttpMetadata(URI identifier, String contentType, List<URI> rdfTypes, URI description, URI storageDescription, Long contentLength) {
+        this.identifier = identifier;
         this.contentType = contentType;
         this.rdfTypes = rdfTypes;
         this.description = description;
@@ -28,9 +30,9 @@ public class SolidHttpMetadata {
         this.contentLength = contentLength;
     }
 
-    public static SolidHttpMetadata parse(HttpFields headers) throws SolidFuseException {
+    public static SolidHttpMetadata parse(URI identifier, HttpFields headers) throws SolidFuseException {
         String contentType = headers.get(HttpHeader.CONTENT_TYPE);
-        final HttpLinks links = HttpLinks.parse(headers.getValuesList(HttpHeader.LINK));
+        final HttpLinks links = HttpLinks.parse(identifier, headers.getValuesList(HttpHeader.LINK));
         List<URI> rdfTypes = links.get("type").stream()
                 .map(HttpLink::getTargetUri)
                 .toList();
@@ -59,7 +61,11 @@ public class SolidHttpMetadata {
                 throw new ParseException("Content-Length header is invalid: " + contentLengthString);
             }
         }
-        return new SolidHttpMetadata(contentType, rdfTypes, description, storageDescriptionUri, contentLength);
+        return new SolidHttpMetadata(identifier, contentType, rdfTypes, description, storageDescriptionUri, contentLength);
+    }
+
+    public URI getIdentifier() {
+        return identifier;
     }
 
     public Optional<String> getContentType() {

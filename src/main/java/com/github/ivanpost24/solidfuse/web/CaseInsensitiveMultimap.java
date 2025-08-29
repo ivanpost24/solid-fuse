@@ -11,10 +11,16 @@ public final class CaseInsensitiveMultimap<T> {
 
     private final Map<CaseInsensitiveString, List<T>> data = new HashMap<>();
 
-    public CaseInsensitiveMultimap() {}
+    public static <T> CaseInsensitiveMultimap<T> grouping(List<T> items, Function<? super T, String> grouper) {
+        CaseInsensitiveMultimap<T> result = new CaseInsensitiveMultimap<>();
+        items.forEach(item -> result.put(grouper.apply(item), item));
+        return result;
+    }
 
-    public CaseInsensitiveMultimap(List<T> items, Function<? super T, String> grouper) {
-        items.forEach(item -> put(grouper.apply(item), item));
+    public static <T> CaseInsensitiveMultimap<T> multiGrouping(List<T> items, Function<? super T, Collection<String>> grouper) {
+        CaseInsensitiveMultimap<T> result = new CaseInsensitiveMultimap<>();
+        items.forEach(item -> grouper.apply(item).forEach(label -> result.put(label, item)));
+        return result;
     }
 
     public List<T> get(String attributeName) {

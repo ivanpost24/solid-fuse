@@ -111,7 +111,7 @@ public class NamedGraphStore implements CachedRDFStore {
         log.trace("{}.fetchHttpMetadata(resource={})", this, resource);
         checkContains(resource);
         if (hasExpired(resource)) {
-            SolidHttpMetadata metadata = SolidHttpMetadata.parse(context.getClient().head(resource));
+            SolidHttpMetadata metadata = SolidHttpMetadata.parse(resource.getIdentifier(), context.getClient().head(resource));
             metadataCache.put(resource, metadata);
             return metadata;
         }
@@ -124,7 +124,7 @@ public class NamedGraphStore implements CachedRDFStore {
         checkContains(resource);
         if (hasExpired(resource)) {
             SolidClient.Response<Model> response = context.getClient().getModel(resource);
-            SolidHttpMetadata metadata = SolidHttpMetadata.parse(response.headers());
+            SolidHttpMetadata metadata = SolidHttpMetadata.parse(resource.getIdentifier(), response.headers());
             update(resource, response.data(), metadata);
             expiredSources.remove(resource);
             return new ModelFetchResponse(response.data(), metadata);
@@ -214,7 +214,7 @@ public class NamedGraphStore implements CachedRDFStore {
                                         response = context.getClient().getModel(resource);
                                         needToUpdate.put(resource,
                                                 new ModelFetchResponse(response.data(),
-                                                        SolidHttpMetadata.parse(response.headers())));
+                                                        SolidHttpMetadata.parse(resource.getIdentifier(), response.headers())));
                                     } catch (SolidFuseException e) {
                                         throw new WrapperRuntimeException(e);
                                     }

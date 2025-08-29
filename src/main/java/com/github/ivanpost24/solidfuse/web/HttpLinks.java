@@ -2,6 +2,7 @@ package com.github.ivanpost24.solidfuse.web;
 
 import com.github.ivanpost24.solidfuse.exceptions.HttpLinkParseException;
 
+import java.net.URI;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -14,11 +15,38 @@ import java.util.stream.Stream;
 public final class HttpLinks {
 
     private static final Pattern LINK_PATTERN = Pattern.compile(
-            "<([^>\\s]*)>\\s*;\\s*((?:[^,;=\\s]+\\s*=\\s*(?:[^,;\"\\s]+|\"(?:[^\"\\\\]\\\\.)*[^\"\\\\]*\")\\s*;\\s*)*[^,;=\\s]+\\s*=\\s*(?:[^,;\"\\s]+|\"(?:[^\"\\\\]\\\\.)*[^\"\\\\]*\"))");
+            """
+            (?x)
+            <([^>\\s]*)>  # Target URI
+            \\s*;\\s*
+            (  # Attributes
+                (?:  # First attributes
+                    [^,;=\\s]+  # Attribute name
+                    (?:  # Attribute value(s) (optional)
+                        \\s*=\\s*
+                        (?:
+                            [^,;"\\s]+  # Token value string (URL encoded)
+                            |
+                            "(?:[^"\\\\]\\\\.)*[^"\\\\]*"  # Quoted string
+                        )
+                    )?
+                    \\s*;\\s*  # Item delimiter
+                )*
+                [^,;=\\s]+
+                (?:  # Last attribute
+                    \\s*=\\s*
+                    (?:  # Attribute value(s) (optional)
+                        [^,;"\\s]+  # Token value string (URL encoded)
+                        |
+                        "(?:[^"\\\\]\\\\.)*[^"\\\\]*"  # Quoted string
+                    )
+                )?
+            )
+            """, Pattern.CASE_INSENSITIVE | Pattern.COMMENTS);
 
     private final CaseInsensitiveMultimap<HttpLink> links;
 
-    public HttpLinks(CaseInsensitiveMultimap<HttpLink> links) {
+    private HttpLinks(CaseInsensitiveMultimap<HttpLink> links) {
         this.links = links;
     }
 
@@ -28,8 +56,8 @@ public final class HttpLinks {
      * @return a new {@link HttpLinks} object
      * @throws HttpLinkParseException an error occurred while parsing the given link headers
      */
-    public static HttpLinks parse(String... linkHeaders) throws HttpLinkParseException {
-        return parse(Arrays.asList(linkHeaders));
+    public static HttpLinks parse(URI anchor, String... linkHeaders) throws HttpLinkParseException {
+        return parse(anchor, Arrays.asList(linkHeaders));
     }
 
     /**
@@ -38,15 +66,19 @@ public final class HttpLinks {
      * @return a new {@link HttpLinks} object
      * @throws HttpLinkParseException an error occurred while parsing the given link headers
      */
-    public static HttpLinks parse(Collection<String> linkHeaders) throws HttpLinkParseException {
+    public static HttpLinks parse(URI anchor, Collection<String> linkHeaders) throws HttpLinkParseException {
         List<HttpLink> links = new ArrayList<>();
         for (String linkHeader : linkHeaders) {
             final Matcher linkMatcher = LINK_PATTERN.matcher(linkHeader);
             while (linkMatcher.find()) {
-                links.add(HttpLink.parse(linkMatcher.group(1), linkMatcher.group(2)));
+                links.add(HttpLink.parse(linkMatcher.group(1), linkMatcher.group(2), anchor));
             }
         }
-        return new HttpLinks(new CaseInsensitiveMultimap<>(links, HttpLink::getRelationType));
+        return new HttpLinks(CaseInsensitiveMultimap.multiGrouping(links, HttpLink::getRelationTypes));
+    }
+
+    public boolean has(String rel) {
+        return links.containsKey(rel);
     }
 
     /**

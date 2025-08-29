@@ -62,7 +62,7 @@ public class SolidContext extends ContainerLifeCycle {
         if (resources.containsKey(identifier)) {
             return resources.get(identifier);
         }
-        SolidHttpMetadata metadata = SolidHttpMetadata.parse(client.head(identifier));
+        SolidHttpMetadata metadata = SolidHttpMetadata.parse(identifier, client.head(identifier));
         final List<URI> types = metadata.getRdfTypes();
         final String contentType = metadata.getContentType().orElse("");
         final SolidResource resource;

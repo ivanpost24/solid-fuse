@@ -1,6 +1,7 @@
 package com.github.ivanpost24.solidfuse.web;
 
 import com.github.ivanpost24.solidfuse.exceptions.HttpLinkParseException;
+import com.github.ivanpost24.solidfuse.exceptions.LocalizedStringParseException;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -17,17 +18,35 @@ import java.util.stream.Collectors;
 public class HttpLink {
 
     private static final Pattern ATTRIBUTE_REGEX = Pattern.compile(
-            "([^;=\\s]+)=(?:([^,;\\s\"]+)|\"((?:[^\"\\\\]*\\\\.)*[^\"\\\\]*)\")");
+            """
+            (?x)
+            ([^;=\\s]+)  # Attribute name
+            (?:
+                \\s*=\\s*
+                (?:
+                    ([^,;\\s"]+)  # Token value string (URL encoded)
+                    |
+                    "((?:[^"\\\\]*\\\\.)*[^"\\\\]*)"  # Quoted string
+                )
+            )?
+            """, Pattern.CASE_INSENSITIVE | Pattern.COMMENTS);
+    private static final Pattern RELATION_TYPE_PATTERN = Pattern.compile("(?:[^\\\\\\s]*\\\\.)*(?:[^\\\\\\s]+|\\\\.)");
 
+    private final URI sourceUri;
     private final URI targetUri;
-    private final CaseInsensitiveMultimap<String> attributes;
+    private final List<String> relationTypes;
+    private final URI context;
+    private final CaseInsensitiveMultimap<LocalizedString> attributes;
 
-    private HttpLink(URI targetUri, CaseInsensitiveMultimap<String> attributes) {
+    public HttpLink(URI sourceUri, URI targetUri, List<String> relationTypes, URI context, CaseInsensitiveMultimap<LocalizedString> attributes) {
+        this.sourceUri = sourceUri;
         this.targetUri = targetUri;
+        this.relationTypes = Collections.unmodifiableList(relationTypes);
+        this.context = context;
         this.attributes = attributes;
     }
 
-    static HttpLink parse(String link, String attributesString) throws HttpLinkParseException {
+    static HttpLink parse(String link, String attributesString, URI sourceUri) throws HttpLinkParseException {
         final URI targetUri;
         try {
             targetUri = new URI(link);
@@ -35,35 +54,66 @@ public class HttpLink {
             throw new HttpLinkParseException("Invalid URI in Link: " + link, e);
         }
 
-        CaseInsensitiveMultimap<String> attributes = new CaseInsensitiveMultimap<>();
+        final CaseInsensitiveMultimap<LocalizedString> attributes = new CaseInsensitiveMultimap<>();
         String attributeName;
-        String attributeValueString;
-        List<String> attributeValues;
+        String attributeValue;
+        
+        final List<String> relationTypes = new ArrayList<>();
 
         final Matcher attributeMatcher = ATTRIBUTE_REGEX.matcher(attributesString);
+        URI context = sourceUri;
         while (attributeMatcher.find()) {
             attributeName = attributeMatcher.group(1);
-            attributeValueString = attributeMatcher.group(2);
-            if (attributeValueString == null) {
-                attributeValues = Arrays.stream(attributeMatcher.group(3)
-                        .split("(?<!\\\\)\\s+"))
-                        .map(attr -> attr.replaceAll("\\\\(.)", "$1"))
-                        .toList();
-            } else {
-                attributeValues = List.of(URLDecoder.decode(attributeValueString, StandardCharsets.UTF_8));
+            attributeValue = attributeMatcher.group(2);
+            if (attributeValue == null) {
+                attributeValue = attributeMatcher.group(3);
+                if (attributeValue == null) {
+                    attributeValue = "";
+                } else {
+                    attributeValue = attributeValue.replaceAll("\\\\(.)", "$1");
+                }
             }
-            if ("rel".equals(attributeName)) {
+            if ("rel".equalsIgnoreCase(attributeName)) {
                 if (!attributes.containsKey(attributeName)) {
-                    attributes.put(attributeName, attributeValues.getFirst());
+                    final Matcher relationTypeMatcher = RELATION_TYPE_PATTERN.matcher(attributeValue);
+                    while (relationTypeMatcher.find()) {
+                        relationTypes.add(URLDecoder.decode(relationTypeMatcher.group(), StandardCharsets.UTF_8));
+                    }
+                }
+            } else if ("anchor".equalsIgnoreCase(attributeName)) {
+                if (!attributes.containsKey(attributeName) && sourceUri != null) {
+                    try {
+                        context = sourceUri.resolve(URLDecoder.decode(attributeValue, StandardCharsets.UTF_8));
+                    } catch (IllegalArgumentException e) {
+                        throw new HttpLinkParseException();
+                    }
+                }
+            } else if ("media".equalsIgnoreCase(attributeName)
+                    || "title".equalsIgnoreCase(attributeName)
+                    || "title*".equalsIgnoreCase(attributeName)
+                    || "type".equalsIgnoreCase(attributeName)) {
+                if (!attributes.containsKey(attributeName)) {
+                    if (attributeName.endsWith("*")) {
+                        attributes.put(attributeName.substring(0, attributeName.length() - 1),
+                                attemptToParseAsLocalizedString(attributeValue));
+                    } else {
+                        attributes.put(attributeName, LocalizedString.withDefault(attributeValue));
+                    }
                 }
             } else {
-                attributes.putAll(attributeName, attributeValues);
+                if (attributeName.endsWith("*")) {
+                    attributes.put(attributeName.substring(0, attributeName.length() - 1),
+                            attemptToParseAsLocalizedString(attributeValue));
+                } else {
+                    attributes.put(attributeName, LocalizedString.withDefault(attributeValue));
+                }
             }
         }
-        if (!attributes.containsKey("rel")) {
-            throw new HttpLinkParseException("Missing 'rel' attribute in Link: " + link);
-        }
-        return new HttpLink(targetUri, attributes);
+        return new HttpLink(sourceUri, targetUri, relationTypes, context, attributes);
+    }
+
+    public Optional<URI> getSourceUri() {
+        return Optional.ofNullable(sourceUri);
     }
 
     /**
@@ -75,11 +125,19 @@ public class HttpLink {
     }
 
     /**
-     * Gets the relation type of the link.
+     * Gets the relation types of the link.
      * @return relation type of the link
      */
-    public String getRelationType() {
-        return attributes.get("rel").getFirst();
+    public List<String> getRelationTypes() {
+        return relationTypes;
+    }
+
+    public Optional<URI> getContext() {
+        return Optional.ofNullable(context);
+    }
+
+    public boolean hasAttribute(String name) {
+        return attributes.containsKey(name);
     }
 
     /**
@@ -88,18 +146,44 @@ public class HttpLink {
      * @return a {@link List} of values for this attribute
      */
     public List<String> getAttribute(String name) {
+        return attributes.get(name).stream().map(LocalizedString::getValue).collect(Collectors.toList());
+    }
+
+    public List<LocalizedString> getLocalizedAttribute(String name) {
         return attributes.get(name);
     }
 
     @Override
     public String toString() {
-        return "<" + targetUri + ">; "
-                + attributes.groupedEntries().map(entry ->
-                entry.getKey() + "=\""
-                        + entry.getValue().stream().map(val ->
-                        val.replaceAll("([ \"\\\\])", "\\\\$1"))
-                        .collect(Collectors.joining(" ")) + "\"")
-                .collect(Collectors.joining("; "));
+        final StringBuilder builder = new StringBuilder(
+                String.format("<%s>; rel=\"%s\"", targetUri, String.join(" ", relationTypes)));
+        if (sourceUri != null && context != null) {
+            builder.append("; anchor=\"")
+                    .append(sourceUri.relativize(context))
+                    .append("\"");
+        }
+        attributes.groupedEntries().forEach(entry -> entry.getValue().forEach(value -> {
+            builder.append("; ");
+            if (value.hasDefaultLocalization()) {
+                builder.append(entry.getKey())
+                        .append("=\"")
+                        .append(value.getValue().replaceAll("([\"\\\\])", "\\\\$1"))
+                        .append("\"");
+            } else {
+                builder.append(entry.getKey())
+                        .append("*=\"")
+                        .append(value.toExtensionString().replaceAll("([\"\\\\])", "\\\\$1"))
+                        .append("\"");
+            }
+        }));
+        return builder.toString();
+    }
+
+    private static LocalizedString attemptToParseAsLocalizedString(String value) {
+        try {
+            return LocalizedString.parse(value);
+        } catch (LocalizedStringParseException _) {}
+        return LocalizedString.withDefault(value);
     }
 
 }

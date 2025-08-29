@@ -11,7 +11,6 @@ import java.util.stream.Collectors;
 
 public class WwwAuthenticateChallenge {
 
-    private static final Pattern CHALLENGE_PATTERN = Pattern.compile("(\\S+)\\s+(\\S.*)");
     private static final Pattern TOKEN68_PATTERN = Pattern.compile("^\\s*([-._~+/A-Za-z0-9]+=*)\\s*$");
     private static final Pattern PARAMETER_PATTERN = Pattern.compile(
             "([^,=\\s]+)\\s*=\\s*(?:([^,\"\\s]+)|\"((?:[^\"\\\\]\\\\.)*[^\"\\\\]*)\")");
@@ -67,9 +66,11 @@ public class WwwAuthenticateChallenge {
         return Optional.ofNullable(token);
     }
 
-    public Optional<List<String>> getParameter(String name) {
-        return Optional.ofNullable(parameters)
-                .map(paramMap -> paramMap.get(name));
+    public List<String> getParameter(String name) {
+        if (parameters == null) {
+            return Collections.emptyList();
+        }
+        return parameters.get(name);
     }
 
     @Override
