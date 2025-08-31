@@ -1,6 +1,7 @@
 package com.github.ivanpost24.solidfuse.client.oidc;
 
 import com.github.ivanpost24.solidfuse.client.oidc.dpop.DPoPHelper;
+import com.github.ivanpost24.solidfuse.util.Browser;
 import com.github.ivanpost24.solidfuse.web.HttpException;
 import com.github.ivanpost24.solidfuse.web.Namespace;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -19,6 +20,8 @@ import com.nimbusds.openid.connect.sdk.*;
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata;
 import com.nimbusds.openid.connect.sdk.rp.*;
 import com.nimbusds.openid.connect.sdk.token.OIDCTokens;
+import io.mikael.urlbuilder.UrlBuilder;
+import io.mikael.urlbuilder.util.UrlParameterMultimap;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
@@ -40,26 +43,29 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeoutException;
-import java.util.function.Consumer;
+import java.util.concurrent.*;
 
 public class SolidOidcAuthenticator {
 
     private static final Logger log = LogManager.getLogger(SolidOidcAuthenticator.class);
+
+    private final ServletContextHandler servletContext;
     private final OIDCClientMetadata baseClientMetadata;
     private final HttpClient httpClient;
     private final ExecutorService executorService;
 
     private final Map<State, SolidOidcAuthorizationCodeFlowContext> authenticationFlows = new ConcurrentHashMap<>();
-    private final Set<Consumer<SolidOidcAuthenticatedSession>> authenticationCompleteHandlers = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    public SolidOidcAuthenticator(OIDCClientMetadata baseClientMetadata, HttpClient httpClient, ExecutorService executorService) {
+    private volatile SolidOidcRegistration clientRegistrationInfo = null;
+    private volatile CompletableFuture<SolidOidcAuthenticatedSession> sessionFuture;
+
+    public SolidOidcAuthenticator(ServletContextHandler servletContext, OIDCClientMetadata baseClientMetadata, HttpClient httpClient, ExecutorService executorService) {
         this.baseClientMetadata = baseClientMetadata;
         this.httpClient = httpClient;
         this.executorService = executorService;
+
+        this.servletContext = servletContext;
+        configure();
     }
 
     public OIDCClientMetadata getOidcClientMetadata() {
@@ -74,7 +80,7 @@ public class SolidOidcAuthenticator {
         return executorService;
     }
 
-    public void configure(ServletContextHandler servletContext) {
+    public void configure() {
         servletContext.addServlet(new SolidOidcLoginServlet(this), "/login");
         servletContext.addServlet(new SolidOidcLoginCallbackServlet(this), "/callback");
         baseClientMetadata.setApplicationType(ApplicationType.NATIVE);
@@ -88,19 +94,54 @@ public class SolidOidcAuthenticator {
         baseClientMetadata.setTokenEndpointAuthMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
     }
 
+    public synchronized CompletionStage<SolidOidcAuthenticatedSession> startAuthenticatedSessionWithOidcIssuer(final URI oidcIssuerUri) {
+        final URI loginUri = UrlBuilder.fromUri(servletContext.getServer().getURI())
+                .withPath("/login")
+                .withQuery(UrlParameterMultimap.newMultimap()
+                        .add("issuer", oidcIssuerUri.toString()))
+                .toUri();
+
+        return startAuthenticatedSession(loginUri);
+    }
+
+    public synchronized CompletionStage<SolidOidcAuthenticatedSession> startAuthenticatedSessionWithWebId(final URI webIdUri) {
+        final URI loginUri = UrlBuilder.fromUri(servletContext.getServer().getURI())
+                .withPath("/login")
+                .withQuery(UrlParameterMultimap.newMultimap()
+                        .add("webid", webIdUri.toString()))
+                .toUri();
+
+        return startAuthenticatedSession(loginUri);
+    }
+
+    private synchronized CompletionStage<SolidOidcAuthenticatedSession> startAuthenticatedSession(final URI loginUri) {
+        if (sessionFuture != null && !sessionFuture.isDone()) {
+            return sessionFuture;
+        }
+        sessionFuture = new CompletableFuture<>();
+
+        if (!Browser.open(loginUri)) {
+            System.out.println("\u0007Please open the following URL in your browser to log in: " + loginUri);
+        }
+
+        return sessionFuture;
+    }
+
     URI getAuthorizationUri(URI oidcIssuerUri) throws HttpException {
         final OIDCProviderMetadata oidcProviderMetadata =
                 getOidcProviderMetadata(oidcIssuerUri);
         checkOpenIdProviderSupport(oidcProviderMetadata);
 
-        SolidOidcRegistrationResult registrationResult = registerOIDCClient(oidcProviderMetadata);
+        if (clientRegistrationInfo == null || clientRegistrationInfo.clientInformation().getSecret().expired()) {
+            clientRegistrationInfo = registerOIDCClient(oidcProviderMetadata);
+        }
 
         CodeVerifier codeVerifier = new CodeVerifier();
         AuthenticationRequest authenticationRequest = new AuthenticationRequest.Builder(
                 ResponseType.CODE,
                 new Scope("openid"),
-                registrationResult.clientInformation().getID(),
-                registrationResult.clientMetadata().getRedirectionURI()
+                clientRegistrationInfo.clientInformation().getID(),
+                clientRegistrationInfo.clientMetadata().getRedirectionURI()
         )
                 .endpointURI(oidcProviderMetadata.getAuthorizationEndpointURI())
                 .state(new State())
@@ -108,8 +149,8 @@ public class SolidOidcAuthenticator {
                 .build();
 
         SolidOidcAuthorizationCodeFlowContext authenticationFlow = new SolidOidcAuthorizationCodeFlowContext(
-                registrationResult.clientMetadata(),
-                registrationResult.clientInformation(),
+                clientRegistrationInfo.clientMetadata(),
+                clientRegistrationInfo.clientInformation(),
                 oidcProviderMetadata,
                 authenticationRequest,
                 codeVerifier
@@ -124,7 +165,7 @@ public class SolidOidcAuthenticator {
         return getAuthorizationUri(getOidcProviderUriFromWebId(webIdUri));
     }
 
-    SolidOidcAuthenticatedSession startAuthenticatedSession(AuthenticationResponse authenticationResponse) throws HttpException {
+    void startAuthenticatedSession(AuthenticationResponse authenticationResponse) throws HttpException {
         if (!authenticationResponse.indicatesSuccess()) {
             ErrorObject errorObject = authenticationResponse.toErrorResponse().getErrorObject();
             throw new HttpException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
@@ -172,7 +213,6 @@ public class SolidOidcAuthenticator {
                     proofFactory
             );
             onAuthenticationComplete(session);
-            return session;
         } catch (HttpException e) {
             throw e;
         } catch (Exception e) {
@@ -194,16 +234,19 @@ public class SolidOidcAuthenticator {
         authenticationFlows.remove(authenticationFlow.getAuthenticationRequest().getState());
     }
 
-    public void addAuthenticationCompleteHandler(Consumer<SolidOidcAuthenticatedSession> authenticationCompleteHandler) {
-        authenticationCompleteHandlers.add(authenticationCompleteHandler);
-    }
-
-    public void removeAuthenticationCompleteHandler(Consumer<SolidOidcAuthenticatedSession> authenticationCompleteHandler) {
-        authenticationCompleteHandlers.remove(authenticationCompleteHandler);
-    }
-
     synchronized void onAuthenticationComplete(SolidOidcAuthenticatedSession session) {
-        authenticationCompleteHandlers.forEach(callback -> callback.accept(session));
+        if (sessionFuture != null) {
+            sessionFuture.complete(session);
+        }
+    }
+
+    synchronized void onAuthenticationError(Throwable error) {
+        if (sessionFuture != null) {
+            if (error instanceof HttpException && error.getCause() != null) {
+                error = error.getCause();
+            }
+            sessionFuture.completeExceptionally(error);
+        }
     }
 
     private URI getOidcProviderUriFromWebId(URI webIdUri) throws HttpException {
@@ -315,7 +358,7 @@ public class SolidOidcAuthenticator {
         log.debug("OpenID Provider supports required types");
     }
 
-    private SolidOidcRegistrationResult registerOIDCClient(OIDCProviderMetadata oidcProviderMetadata) throws HttpException {
+    private SolidOidcRegistration registerOIDCClient(OIDCProviderMetadata oidcProviderMetadata) throws HttpException {
         OIDCClientMetadata clientMetadata = new OIDCClientMetadata(baseClientMetadata);
         clientMetadata.setIDTokenJWSAlg(oidcProviderMetadata.getIDTokenJWSAlgs().stream().findFirst().orElse(JWSAlgorithm.RS256));
         OIDCClientRegistrationRequest registrationRequest = new OIDCClientRegistrationRequest(
@@ -346,7 +389,7 @@ public class SolidOidcAuthenticator {
 
         OIDCClientInformation clientInformation = ((OIDCClientInformationResponse) registrationResponse.toSuccessResponse()).getOIDCClientInformation();
         log.debug("Successfully registered client with information {}", clientInformation.toJSONObject().toJSONString());
-        return new SolidOidcRegistrationResult(clientMetadata, clientInformation);
+        return new SolidOidcRegistration(clientMetadata, clientInformation);
     }
 
     private CodeChallengeMethod getCodeChallengeMethod(OIDCProviderMetadata oidcProviderMetadata) throws HttpException {

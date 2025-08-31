@@ -15,7 +15,7 @@ import org.apache.logging.log4j.Logger;
 import java.net.URI;
 
 @WebServlet(asyncSupported = true)
-public class SolidOidcLoginCallbackServlet extends HttpServlet {
+public final class SolidOidcLoginCallbackServlet extends HttpServlet {
 
     private static final Logger log = LogManager.getLogger(SolidOidcLoginCallbackServlet.class);
     private final SolidOidcAuthenticator authenticator;
@@ -29,16 +29,21 @@ public class SolidOidcLoginCallbackServlet extends HttpServlet {
         final AsyncContext asyncContext = req.startAsync();
         authenticator.getExecutorService().submit(() -> AsyncHandledRequestResponder.run(asyncContext,
                 (request, response) -> {
-                    AuthenticationResponse authResponse =
-                            AuthenticationResponseParser.parse(
-                                    UrlBuilder.fromUri(URI.create(request.getRequestURI()))
-                                            .withQuery(request.getQueryString())
-                                            .toUri());
-                    authenticator.startAuthenticatedSession(authResponse);
+                    try {
+                        AuthenticationResponse authResponse =
+                                AuthenticationResponseParser.parse(
+                                        UrlBuilder.fromUri(URI.create(request.getRequestURI()))
+                                                .withQuery(request.getQueryString())
+                                                .toUri());
+                        authenticator.startAuthenticatedSession(authResponse);
 
-                    response.setStatus(HttpServletResponse.SC_OK);
-                    response.getOutputStream().println("Authentication successful! You may now close this site.");
-                    response.getOutputStream().flush();
+                        response.setStatus(HttpServletResponse.SC_OK);
+                        response.getOutputStream().println("Authentication successful! You may now close this site.");
+                        response.getOutputStream().flush();
+                    } catch (Throwable e) {
+                        authenticator.onAuthenticationError(e);
+                        throw e;
+                    }
                 }));
     }
 

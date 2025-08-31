@@ -13,8 +13,12 @@ import com.nimbusds.openid.connect.sdk.rp.OIDCClientMetadata;
 import com.nimbusds.openid.connect.sdk.token.OIDCTokens;
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator;
 import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.http.HttpHeader;
 
 import java.net.MalformedURLException;
+import java.text.ParseException;
+import java.util.Date;
 import java.util.Optional;
 
 public class SolidOidcAuthenticatedSession {
@@ -28,7 +32,7 @@ public class SolidOidcAuthenticatedSession {
     private final DPoPAccessToken accessToken;
     private final RefreshToken refreshToken;
 
-    public SolidOidcAuthenticatedSession(OIDCClientMetadata clientMetadata,
+    SolidOidcAuthenticatedSession(OIDCClientMetadata clientMetadata,
                                          OIDCClientInformation clientRegistrationInfo,
                                          OIDCProviderMetadata oidcProviderMetadata,
                                          DPoPProofFactory proofFactory,
@@ -72,6 +76,22 @@ public class SolidOidcAuthenticatedSession {
 
     public Optional<RefreshToken> getRefreshToken() {
         return Optional.ofNullable(refreshToken);
+    }
+
+    public boolean hasIdTokenExpired() {
+        try {
+            return idToken.getJWTClaimsSet().getExpirationTime().before(new Date());
+        } catch (ParseException e) {
+            return true;
+        }
+    }
+
+    public Request secureRequest(Request request) throws JOSEException {
+        final JWT proof = proofFactory.createDPoPJWT(request.getMethod(), request.getURI());
+        return request.headers(headers -> {
+            headers.put(HttpHeader.AUTHORIZATION, accessToken.toAuthorizationHeader());
+            headers.put("DPoP", proof.serialize());
+        });
     }
 
     private void validateIDToken() throws HttpException {
