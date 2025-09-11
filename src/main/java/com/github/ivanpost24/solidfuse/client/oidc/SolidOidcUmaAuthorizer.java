@@ -5,19 +5,12 @@ import com.github.ivanpost24.solidfuse.exceptions.SolidFuseException;
 import com.github.ivanpost24.solidfuse.exceptions.SolidFuseNetworkException;
 import com.github.ivanpost24.solidfuse.web.HttpException;
 import com.github.ivanpost24.solidfuse.web.WwwAuthenticateChallenge;
-import com.nimbusds.jose.JOSEException;
 import com.nimbusds.oauth2.sdk.ParseException;
-import com.nimbusds.oauth2.sdk.as.AuthorizationServerMetadata;
 import com.nimbusds.oauth2.sdk.token.AccessToken;
-import com.nimbusds.oauth2.sdk.token.AccessTokenType;
-import com.nimbusds.oauth2.sdk.token.BearerAccessToken;
 import com.nimbusds.oauth2.sdk.util.JSONObjectUtils;
-import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata;
-import net.minidev.json.JSONObject;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.FormRequestContent;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.util.Fields;
@@ -104,8 +97,6 @@ public class SolidOidcUmaAuthorizer {
                     .send();
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new SolidFuseNetworkException(e);
-        } catch (JOSEException e) {
-            throw new SolidFuseException(e);
         }
 
         try {

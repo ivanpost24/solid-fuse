@@ -37,6 +37,7 @@ import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.http.HttpMethod;
+import org.eclipse.jetty.server.ServerConnector;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -44,6 +45,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.stream.Stream;
 
 public class SolidOidcAuthenticator {
 
@@ -95,7 +97,19 @@ public class SolidOidcAuthenticator {
     }
 
     public synchronized CompletionStage<SolidOidcAuthenticatedSession> startAuthenticatedSessionWithOidcIssuer(final URI oidcIssuerUri) {
+        @SuppressWarnings("resource") final int port = Arrays.stream(servletContext.getServer().getConnectors())
+                .flatMap(connector -> {
+                    if (connector instanceof ServerConnector serverConnector) {
+                        return Stream.of(serverConnector);
+                    } else {
+                        return Stream.empty();
+                    }
+                })
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Unable to find ServerConnector"))
+                .getPort();
         final URI loginUri = UrlBuilder.fromUri(servletContext.getServer().getURI())
+                .withPort(port)
                 .withPath("/login")
                 .withQuery(UrlParameterMultimap.newMultimap()
                         .add("issuer", oidcIssuerUri.toString()))
@@ -105,7 +119,19 @@ public class SolidOidcAuthenticator {
     }
 
     public synchronized CompletionStage<SolidOidcAuthenticatedSession> startAuthenticatedSessionWithWebId(final URI webIdUri) {
+        @SuppressWarnings("resource") final int port = Arrays.stream(servletContext.getServer().getConnectors())
+                .flatMap(connector -> {
+                    if (connector instanceof ServerConnector serverConnector) {
+                        return Stream.of(serverConnector);
+                    } else {
+                        return Stream.empty();
+                    }
+                })
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Unable to find ServerConnector"))
+                .getPort();
         final URI loginUri = UrlBuilder.fromUri(servletContext.getServer().getURI())
+                .withPort(port)
                 .withPath("/login")
                 .withQuery(UrlParameterMultimap.newMultimap()
                         .add("webid", webIdUri.toString()))

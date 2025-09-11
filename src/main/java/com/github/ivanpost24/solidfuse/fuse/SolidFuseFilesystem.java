@@ -1,5 +1,6 @@
 package com.github.ivanpost24.solidfuse.fuse;
 
+import com.github.ivanpost24.solidfuse.client.SolidClient;
 import com.github.ivanpost24.solidfuse.exceptions.*;
 import com.github.ivanpost24.solidfuse.model.SolidContext;
 import com.github.ivanpost24.solidfuse.model.SolidDescription;
@@ -22,7 +23,6 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
@@ -35,14 +35,15 @@ public final class SolidFuseFilesystem extends FuseStubFS {
 
     private final SolidContext context;
     private final SolidFuseResourceRegistry registry;
-    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final ExecutorService executor;
 
     /**
      * Creates a new {@code SolidFuseFilesystem} which presents the contents of the Solid container at the provided URI.
      */
-    public SolidFuseFilesystem(URI root) {
-        this.context = new SolidContext(executor);
+    public SolidFuseFilesystem(URI root, SolidClient client) {
+        this.context = new SolidContext(client);
         this.registry = new SolidFuseResourceRegistry(root, this.context);
+        this.executor = client.getExecutorService();
 
         executor.submit(() -> LifeCycle.start(this.context));
     }

@@ -55,5 +55,11 @@
             includeLocation="true">
       <AppenderRef ref="Console"/>
     </Logger>
+
+    <Logger name="com.github.ivanpost24.solidfuse.util.Browser"
+            level="DEBUG"
+            includeLocation="true">
+      <AppenderRef ref="Console"/>
+    </Logger>
   </Loggers>
 </Configuration>

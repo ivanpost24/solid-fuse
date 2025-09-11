@@ -1,9 +1,12 @@
 package com.github.ivanpost24.solidfuse.client;
 
+import com.github.ivanpost24.solidfuse.client.oidc.SolidOidcAuthenticatedRequestService;
+import com.github.ivanpost24.solidfuse.client.oidc.SolidOidcAuthenticator;
 import com.github.ivanpost24.solidfuse.exceptions.*;
 import com.github.ivanpost24.solidfuse.model.resource.SolidRDFSource;
 import com.github.ivanpost24.solidfuse.model.resource.SolidResource;
 import com.github.ivanpost24.solidfuse.web.HttpException;
+import com.nimbusds.openid.connect.sdk.rp.OIDCClientMetadata;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.riot.Lang;
@@ -15,6 +18,7 @@ import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.InputStreamResponseListener;
 import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
@@ -44,7 +48,7 @@ import java.util.regex.Pattern;
  * on a Jetty server.</p>
  */
 @ManagedObject("The Solid client")
-public class SolidClient extends ContainerLifeCycle {
+public final class SolidClient extends ContainerLifeCycle {
 
     private static final Logger log = LogManager.getLogger(SolidClient.class);
     private static final Pattern BYTE_RANGE_PATTERN = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
@@ -97,41 +101,37 @@ public class SolidClient extends ContainerLifeCycle {
 
     private final HttpClient httpClient;
 
-//    private final SolidOidcAuthenticator authenticator;
-//    private SolidOidcAuthenticatedSession session = null;
-
+    private final SolidOidcAuthenticatedRequestService authenticationService;
     private final ExecutorService executorService;
 
     /**
-     * Creates a new SolidClient.
+     * Creates a new unauthenticated SolidClient.
      * @param executor executor service to which HTTP requests and response listeners are submitted
      */
     public SolidClient(ExecutorService executor) {
         this.httpClient = new HttpClient();
+        this.authenticationService = null;
         this.executorService = executor;
         httpClient.setExecutor(this.executorService);
         addManaged(httpClient);
-//        this.authenticator = new SolidOidcAuthenticator(clientMetadata, this.httpClient, this.executorService);
-//        this.authenticator.configure(servletContextHandler);
-//        this.authenticator.addAuthenticationCompleteHandler(this::setSession);
+        addManaged(authenticationService);
     }
 
-//    public SolidClient(OIDCClientMetadata clientMetadata, ServletContextHandler servletContextHandler) {
-//        this.httpClient = new HttpClient();
-//        this.executorService = Executors.newCachedThreadPool();
-//        this.executorService.submit(() -> LifeCycle.start(this.httpClient));
-//        this.authenticator = new SolidOidcAuthenticator(clientMetadata, this.httpClient, this.executorService);
-//        this.authenticator.configure(servletContextHandler);
-//        this.authenticator.addAuthenticationCompleteHandler(this::setSession);
-//    }
-//
-//    public SolidOidcAuthenticator getAuthenticator() {
-//        return authenticator;
-//    }
-//
-//    private synchronized void setSession(SolidOidcAuthenticatedSession session) {
-//        this.session = session;
-//    }
+    /**
+     * Creates a new authenticated SolidClient.
+     * @param executor executor service to which HTTP requests and response listeners are submitted
+     */
+    public SolidClient(ServletContextHandler servletContextHandler, URI oidcIssuer, OIDCClientMetadata clientMetadata, ExecutorService executor) {
+        this.httpClient = new HttpClient();
+        final SolidOidcAuthenticator authenticator =
+                new SolidOidcAuthenticator(servletContextHandler, clientMetadata, httpClient, executor);
+        this.authenticationService = SolidOidcAuthenticatedRequestService.forOidcIssuer(oidcIssuer, authenticator);
+        this.executorService = executor;
+        httpClient.setExecutor(this.executorService);
+        addManaged(servletContextHandler.getServer());
+        addManaged(httpClient);
+        addManaged(authenticationService);
+    }
 
     /**
      * Gets the client's executor service.
@@ -151,9 +151,12 @@ public class SolidClient extends ContainerLifeCycle {
     public HttpFields head(URI identifier) throws SolidFuseException {
         try {
             log.debug("HEAD {}", identifier);
-            ContentResponse response = httpClient.newRequest(identifier)
-                    .method(HttpMethod.HEAD)
-                    .send();
+            Request request = httpClient.newRequest(identifier)
+                    .method(HttpMethod.HEAD);
+            if (authenticationService != null) {
+                request = authenticationService.secureRequest(request);
+            }
+            ContentResponse response = request.send();
 
             log.debug("HEAD {} -> {} {}", identifier, response.getStatus(), response.getReason());
             return switch (response.getStatus()) {
@@ -190,38 +193,25 @@ public class SolidClient extends ContainerLifeCycle {
      *                            awaiting a response or processing the server's response
      */
     public SolidClient.Response<Model> getModel(SolidRDFSource resource) throws SolidFuseException {
-        InputStreamResponseListener listener = new InputStreamResponseListener();
-        try {
-            Request request = httpClient.newRequest(resource.getIdentifier())
-                    .method(HttpMethod.GET)
-                    .accept("text/turtle");
-            log.debug("{}\n{}", request, request.getHeaders().asString());
-            request.send(listener);
-            org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
-
-            log.debug("{} -> {}\n{}", request, response, response.getHeaders().asString());
-            return switch (response.getStatus()) {
-                case HttpStatus.OK_200 -> {
-                    Model model = ModelFactory.createDefaultModel();
-                    try (InputStream in = listener.getInputStream()) {
-                        RDFDataMgr.read(model, in, resource.getIdentifier().toString(), Lang.TURTLE);
-                    } catch (RiotException e) {
-                        throw new InvalidResourceException("RDF source at " +  resource.getIdentifier() + " is invalid", e);
-                    }
-                    log.debug("GET {} -> {}", resource.getIdentifier(), model);
-                    yield new Response<>(model, response.getHeaders());
-                }
-                case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
-                        throw new NoSuchEntityException(resource.getIdentifier(),
-                                new HttpException(response.getStatus(), response.getReason()));
-                case HttpStatus.UNAUTHORIZED_401, HttpStatus.FORBIDDEN_403 ->
-                        throw new PermissionDeniedException(resource.getIdentifier(),
-                                new HttpException(response.getStatus(), response.getReason()));
-                default -> throw new HttpException(response.getStatus(), response.getReason());
-            };
-        } catch (IOException | InterruptedException | TimeoutException | ExecutionException e) {
+        Request request = httpClient.newRequest(resource.getIdentifier())
+                .method(HttpMethod.GET)
+                .accept("text/turtle");
+        Response<InputStream> streamResponse;
+        if (authenticationService != null) {
+            streamResponse = makeContentRequest(authenticationService.secureRequest(request));
+        } else {
+            streamResponse = makeContentRequest(request);
+        }
+        Model model = ModelFactory.createDefaultModel();
+        try (InputStream in = streamResponse.data()) {
+            RDFDataMgr.read(model, in, resource.getIdentifier().toString(), Lang.TURTLE);
+        } catch (RiotException e) {
+            throw new InvalidResourceException("RDF source at " +  resource.getIdentifier() + " is invalid", e);
+        } catch (IOException e) {
             throw new SolidFuseNetworkException(e);
         }
+        log.debug("GET {} -> {}", resource.getIdentifier(), model);
+        return new Response<>(model, streamResponse.headers());
     }
 
     /**
@@ -232,28 +222,12 @@ public class SolidClient extends ContainerLifeCycle {
      *                            awaiting a response or processing the server's response
      */
     public SolidClient.Response<InputStream> get(SolidResource resource) throws SolidFuseException {
-        InputStreamResponseListener listener = new InputStreamResponseListener();
-        try {
-            Request request = httpClient.newRequest(resource.getIdentifier())
-                    .method(HttpMethod.GET);
-            log.debug("{}\n{}", request, request.getHeaders().asString());
-            request.send(listener);
-            org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
-
-            log.debug("{} -> {} {}\n{}",
-                    request, response.getStatus(), response.getReason(), response.getHeaders().asString());
-            return switch (response.getStatus()) {
-                case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
-                case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
-                        throw new NoSuchEntityException(resource.getIdentifier(),
-                                new HttpException(response.getStatus(), response.getReason()));
-                case HttpStatus.UNAUTHORIZED_401, HttpStatus.FORBIDDEN_403 ->
-                        throw new PermissionDeniedException(resource.getIdentifier(),
-                                new HttpException(response.getStatus(), response.getReason()));
-                default -> throw new HttpException(response.getStatus(), response.getReason());
-            };
-        } catch (IOException | InterruptedException | TimeoutException | ExecutionException e) {
-            throw new SolidFuseNetworkException(e);
+        Request request = httpClient.newRequest(resource.getIdentifier())
+                .method(HttpMethod.GET);
+        if (authenticationService != null) {
+            return makeContentRequest(authenticationService.secureRequest(request));
+        } else {
+            return makeContentRequest(request);
         }
     }
 
@@ -265,27 +239,38 @@ public class SolidClient extends ContainerLifeCycle {
      *                            awaiting a response or processing the server's response
      */
     public SolidClient.Response<InputStream> get(SolidResource resource, long offset, long length) throws SolidFuseException {
-        InputStreamResponseListener listener = new InputStreamResponseListener();
+        Request request = httpClient.newRequest(resource.getIdentifier())
+                .method(HttpMethod.GET)
+                .headers(headers ->
+                        headers.put(HttpHeader.RANGE, String.format("bytes=%d-%d", offset, offset + length - 1)));
+
+        if (authenticationService != null) {
+            return makeContentRequest(authenticationService.secureRequest(request));
+        } else {
+            return makeContentRequest(request);
+        }
+    }
+
+    private SolidClient.Response<InputStream> makeContentRequest(final Request request) throws SolidFuseNetworkException {
+        final InputStreamResponseListener listener = new InputStreamResponseListener();
         try {
-            Request request = httpClient.newRequest(resource.getIdentifier())
-                    .method(HttpMethod.GET)
-                    .headers(headers ->
-                            headers.put(HttpHeader.RANGE, String.format("bytes=%d-%d", offset, offset + length - 1)));
             log.debug("{}\n{}", request, request.getHeaders().asString());
             request.send(listener);
-            org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
+            final org.eclipse.jetty.client.Response response = listener.get(5, TimeUnit.SECONDS);
             log.debug("{} -> {} {}\n{}",
                     request, response.getStatus(), response.getReason(), response.getHeaders().asString());
             return switch (response.getStatus()) {
+                case HttpStatus.OK_200 ->
+                        new Response<>(listener.getInputStream(), response.getHeaders());
                 case HttpStatus.PARTIAL_CONTENT_206 ->
-                        new Response<>(listener.getInputStream(), response.getHeaders(),
-                                parseContentRange(response.getHeaders().get(HttpHeader.CONTENT_RANGE)));
-                case HttpStatus.OK_200 -> new Response<>(listener.getInputStream(), response.getHeaders());
+                    new Response<>(listener.getInputStream(), response.getHeaders(),
+                            parseContentRange(response.getHeaders().get(HttpHeader.CONTENT_RANGE)));
+                case HttpStatus.UNAUTHORIZED_401, HttpStatus.FORBIDDEN_403 -> {
+                    throw new PermissionDeniedException(request.getURI(),
+                            new HttpException(response.getStatus(), response.getReason()));
+                }
                 case HttpStatus.NOT_FOUND_404, HttpStatus.GONE_410 ->
-                        throw new NoSuchEntityException(resource.getIdentifier(),
-                                new HttpException(response.getStatus(), response.getReason()));
-                case HttpStatus.UNAUTHORIZED_401, HttpStatus.FORBIDDEN_403 ->
-                        throw new PermissionDeniedException(resource.getIdentifier(),
+                        throw new NoSuchEntityException(request.getURI(),
                                 new HttpException(response.getStatus(), response.getReason()));
                 default -> throw new HttpException(response.getStatus(), response.getReason());
             };

@@ -1,5 +1,6 @@
 package com.github.ivanpost24.solidfuse.client.oidc;
 
+import com.github.ivanpost24.solidfuse.exceptions.IdentityProofException;
 import com.github.ivanpost24.solidfuse.web.HttpException;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.proc.BadJOSEException;
@@ -33,10 +34,10 @@ public class SolidOidcAuthenticatedSession {
     private final RefreshToken refreshToken;
 
     SolidOidcAuthenticatedSession(OIDCClientMetadata clientMetadata,
-                                         OIDCClientInformation clientRegistrationInfo,
-                                         OIDCProviderMetadata oidcProviderMetadata,
-                                         DPoPProofFactory proofFactory,
-                                         OIDCTokens tokens) throws HttpException {
+                                  OIDCClientInformation clientRegistrationInfo,
+                                  OIDCProviderMetadata oidcProviderMetadata,
+                                  DPoPProofFactory proofFactory,
+                                  OIDCTokens tokens) throws HttpException {
         this.clientMetadata = clientMetadata;
         this.clientRegistrationInfo = clientRegistrationInfo;
         this.oidcProviderMetadata = oidcProviderMetadata;
@@ -86,8 +87,13 @@ public class SolidOidcAuthenticatedSession {
         }
     }
 
-    public Request secureRequest(Request request) throws JOSEException {
-        final JWT proof = proofFactory.createDPoPJWT(request.getMethod(), request.getURI());
+    public Request secureRequest(Request request) throws IdentityProofException {
+        final JWT proof;
+        try {
+            proof = proofFactory.createDPoPJWT(request.getMethod(), request.getURI());
+        } catch (JOSEException e) {
+            throw new IdentityProofException("Error when trying to generate a DPoP proof for the user's identity", e);
+        }
         return request.headers(headers -> {
             headers.put(HttpHeader.AUTHORIZATION, accessToken.toAuthorizationHeader());
             headers.put("DPoP", proof.serialize());

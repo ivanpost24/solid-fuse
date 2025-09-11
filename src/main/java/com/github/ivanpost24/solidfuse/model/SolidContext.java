@@ -10,6 +10,7 @@ import com.github.ivanpost24.solidfuse.model.storage.RemoteOnlyStore;
 import com.github.ivanpost24.solidfuse.web.Namespace;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.util.component.ContainerLifeCycle;
 
 import java.net.URI;
@@ -37,14 +38,14 @@ public class SolidContext extends ContainerLifeCycle {
 
     /**
      * Creates a new Solid context.
-     * @param executor an {@link ExecutorService} for the context to use
+     * @param client Solid client to use for making requests
      */
-    public SolidContext(ExecutorService executor) {
-        this.client = new SolidClient(executor);
+    public SolidContext(SolidClient client) {
+        this.client = client;
         addManaged(this.client);
         this.metadataStore = new SolidMetadataStore(this);
         this.remoteOnlyStore = new RemoteOnlyStore(this);
-        this.executor = executor;
+        this.executor = client.getExecutorService();
     }
 
     /**

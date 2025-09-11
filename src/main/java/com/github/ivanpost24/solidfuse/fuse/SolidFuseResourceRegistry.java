@@ -8,10 +8,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.net.URI;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -24,7 +22,7 @@ public class SolidFuseResourceRegistry {
     private final SolidContext context;
 
     private final Map<FusePath, SolidResource> resources = new ConcurrentHashMap<>();
-    private final Set<FusePath> knownInvalidPaths = new HashSet<>();
+//    private final Set<FusePath> knownInvalidPaths = new HashSet<>();
 
     /**
      * Creates a new SolidFuseResourceRegistry
@@ -43,9 +41,9 @@ public class SolidFuseResourceRegistry {
      * @throws SolidFuseException if something goes wrong while fetching the resource
      */
     public SolidResource get(FusePath path) throws SolidFuseException {
-        if (knownInvalidPaths.contains(path)) {
-            throw new NoSuchEntityException("path " + path + " is known to not exist");
-        }
+//        if (knownInvalidPaths.contains(path)) {
+//            throw new NoSuchEntityException("path " + path + " is known to not exist");
+//        }
         final Optional<SolidResource> localResource = getLocal(path);
         if (localResource.isPresent()) {
             return localResource.get();
@@ -63,8 +61,8 @@ public class SolidFuseResourceRegistry {
                     resource = context.createResource(identifier);
                 }
             } catch (NoSuchEntityException | PermissionDeniedException e) {
-                log.debug("Path {} determined to not exist", path);
-                knownInvalidPaths.add(path);
+//                log.debug("Path {} determined to not exist", path);
+//                knownInvalidPaths.add(path);
                 throw e;
             }
             register(path, resource);

@@ -1,6 +1,8 @@
 package com.github.ivanpost24.solidfuse.util;
 
 import jnr.posix.util.Platform;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.awt.*;
 import java.io.IOException;
@@ -28,8 +30,10 @@ public final class Browser {
     private static final String LINUX_DEFAULT_BROWSER_ENV =
             "x-www-browser:firefox:iceweasel:seamonkey:mozilla:epiphany:konqueror:chromium:chromium-browser:" +
                     "google-chrome:www-browser:links2:elinks:links:lynx:w3m";
+    private static final Logger log = LogManager.getLogger(Browser.class);
 
     public static boolean open(URI uri) {
+        Browser.log.debug("Opening {} in browser...", uri);
         if (Desktop.isDesktopSupported()) {
             Desktop desktop = Desktop.getDesktop();
             if (desktop.isSupported(Desktop.Action.BROWSE)) {

@@ -8,6 +8,10 @@
       </list>
     </option>
   </component>
+  <component name="ProjectResources">
+    <resource url="https://logging.apache.org/xml/ns" location="$PROJECT_DIR$" />
+    <resource url="https://logging.apache.org/xml/ns/log4j-config-2.xsd" location="$USER_HOME$/Library/Caches/JetBrains/IntelliJIdea2025.1/extResources/45b236ba_log4j-config-2.xsd" />
+  </component>
   <component name="ProjectRootManager" version="2" languageLevel="JDK_24" default="true" project-jdk-name="graalvm-24" project-jdk-type="JavaSDK">
     <output url="file://$PROJECT_DIR$/out" />
   </component>

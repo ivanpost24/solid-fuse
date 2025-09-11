@@ -72,6 +72,7 @@ public final class DPoPHelper {
         return generator
                 .keyUse(KeyUse.SIGNATURE)
                 .keyID(UUID.randomUUID().toString())
+                .algorithm(jwsAlgorithm)  // Theoretically optional, but required by most implementations
                 .generate();
     }
 

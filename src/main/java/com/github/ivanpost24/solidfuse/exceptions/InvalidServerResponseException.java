@@ -15,4 +15,5 @@ public class InvalidServerResponseException extends SolidFuseNetworkException {
     public InvalidServerResponseException(String message, Throwable cause) {
         super(message, cause);
     }
+
 }
